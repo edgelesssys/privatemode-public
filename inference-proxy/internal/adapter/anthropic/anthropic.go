@@ -23,9 +23,10 @@ import (
 // Adapter implements an inference adapter for the Anthropic API.
 type Adapter struct {
 	*inference.Adapter
-	cacheSaltValidator    forwarder.RequestMutator
-	legacyCacheSaltHasher forwarder.RequestMutator
-	mediaContentValidator forwarder.RequestMutator
+	cacheSaltValidator          forwarder.RequestMutator
+	legacyCacheSaltHasher       forwarder.RequestMutator
+	mediaContentValidator       forwarder.RequestMutator
+	deprecatedImageFormatLogger forwarder.RequestMutator
 }
 
 // New creates a new [Adapter] for the Anthropic API.
@@ -36,10 +37,11 @@ func New(workloadTasks []string, secrets inference.SecretGetter, ocspStatusFile 
 	}
 
 	return &Adapter{
-		Adapter:               baseAdapter,
-		cacheSaltValidator:    openai.CacheSaltValidator(log),
-		legacyCacheSaltHasher: inference.LegacyCacheSaltHasher(log),
-		mediaContentValidator: anthropic.MediaContentValidator(log),
+		Adapter:                     baseAdapter,
+		cacheSaltValidator:          openai.CacheSaltValidator(log),
+		legacyCacheSaltHasher:       inference.LegacyCacheSaltHasher(log),
+		mediaContentValidator:       anthropic.MediaContentValidator(log),
+		deprecatedImageFormatLogger: mutators.DeprecatedImageFormatLogger(log),
 	}, nil
 }
 
@@ -61,9 +63,11 @@ func (a *Adapter) forwardMessagesRequest(w http.ResponseWriter, r *http.Request)
 		forwarder.RequestMutatorChain(
 			inference.RejectAnonymousRequest,
 			mutators.StrictJSONValidator,
+			a.WatermarkEnforcer,
 			a.cacheSaltValidator,
 			a.legacyCacheSaltHasher,
 			a.mediaContentValidator,
+			a.deprecatedImageFormatLogger,
 		),
 		nil,
 		nil,

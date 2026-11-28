@@ -55,9 +55,7 @@ spec:
               port: http
               scheme: {{ ternary "HTTPS" "HTTP" .Values.config.tls.enabled }}
           args:
-            {{- if .Values.config.apiKey.enabled }}
             - "--api-key=@/etc/apiKey/apiKey"
-            {{- end}}
             {{- with .Values.config.apiKey.fallback }}
             - {{ printf "--api-key-fallback=%s" . | quote }}
             {{- end }}
@@ -129,11 +127,9 @@ spec:
               mountPath: /etc/tls
               readOnly: true
             {{- end }}
-            {{- if .Values.config.apiKey.enabled }}
             - name: apikey
               mountPath: /etc/apiKey
               readOnly: true
-            {{- end }}
             {{- if .Values.config.sharedPromptCache.promptCacheSalt.enabled }}
             - name: promptcachesalt
               mountPath: /etc/promptCacheSalt
@@ -166,11 +162,9 @@ spec:
           secret:
             secretName: {{ .Values.config.tls.secretName }}
         {{- end }}
-        {{- if .Values.config.apiKey.enabled }}
         - name: apikey
           secret:
             secretName: {{ .Values.config.apiKey.apiKeySecretName }}
-        {{- end }}
         {{- if .Values.config.sharedPromptCache.promptCacheSalt.enabled }}
         - name: promptcachesalt
           secret:

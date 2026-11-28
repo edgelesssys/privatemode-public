@@ -126,6 +126,7 @@ func TestCORSStreamingOverridesUpstream(t *testing.T) {
 	for name, origins := range map[string][]string{"disabled": nil, "allowed origin": {origin}} {
 		t.Run(name, func(t *testing.T) {
 			s := New(upstream.Client(), &stubSecretManager{}, Opts{
+				APIKey:      testAPIKey,
 				APIEndpoint: upstream.Listener.Addr().String(), ProtocolScheme: forwarder.SchemeHTTP,
 				CORSAllowedOrigins: origins,
 			}, slog.Default())

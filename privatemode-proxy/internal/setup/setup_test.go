@@ -51,7 +51,7 @@ func TestSecretManagerManifestLog(t *testing.T) {
 				caUpdater: ca,
 				log:       log,
 			}
-			sm := newSecretManager(updater.New(client, adapter, log), adapter.CurrentManifest, logger, false)
+			sm := newSecretManager(updater.New(client, adapter, log), adapter.CurrentManifest, logger)
 			err = sm.OfferCredential(t.Context(), auth.APIKey("test-key"))
 			if stage != "success" {
 				require.ErrorIs(err, failure)

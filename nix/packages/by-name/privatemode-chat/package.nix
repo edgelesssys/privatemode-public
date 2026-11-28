@@ -1,7 +1,7 @@
 {
   lib,
   stdenv,
-  nodejs,
+  nodejs_26,
   pnpm_12,
   pnpmConfigHook,
   fetchPnpmDeps,
@@ -28,11 +28,11 @@ stdenv.mkDerivation (finalAttrs: {
     ];
     fetcherVersion = 4;
     sourceRoot = "${finalAttrs.src.name}/chat";
-    hash = "sha256-+m5ddpkOW/QcVeTydmHxTzHQlu69z3ZugBKrSx8SY00=";
+    hash = "sha256-+DNQ8hxIcoVff4sM87hgkdVap46ZN/K8Qsz/YW+3nxw=";
   };
 
   nativeBuildInputs = [
-    nodejs
+    nodejs_26
     pnpmConfigHook
     pnpm_12
   ];

@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/edgelesssys/continuum/internal/oss/auth"
-	"github.com/edgelesssys/continuum/internal/oss/httpapi"
 	"k8s.io/utils/clock"
 )
 
@@ -23,14 +22,13 @@ const (
 
 // SecretManager manages the lifetime of a secret and always returns an up-to-date secret.
 type SecretManager struct {
-	secret                 *Secret
-	updateSecretFn         updateSecretFn
-	mut                    sync.Mutex
-	clock                  clock.Clock
-	credential             auth.Credential
-	dropCredOnUnauthorized bool
-	credChan               chan struct{} // signals [*SecretManager.Run] that a credential has been set
-	credChanClosed         bool
+	secret         *Secret
+	updateSecretFn updateSecretFn
+	mut            sync.Mutex
+	clock          clock.Clock
+	credential     auth.Credential
+	credChan       chan struct{} // signals [*SecretManager.Run] that a credential has been set
+	credChanClosed bool
 }
 
 // Secret includes all the information needed to identify and use a secret.
@@ -50,12 +48,11 @@ func (s Secret) Map() map[string][]byte {
 type updateSecretFn func(ctx context.Context, cred auth.Credential) (string, []byte, error)
 
 // New creates a new SecretManager.
-func New(updateSecretFn updateSecretFn, dropCredOnUnauthorized bool) *SecretManager {
+func New(updateSecretFn updateSecretFn) *SecretManager {
 	return &SecretManager{
-		updateSecretFn:         updateSecretFn,
-		clock:                  clock.RealClock{},
-		dropCredOnUnauthorized: dropCredOnUnauthorized,
-		credChan:               make(chan struct{}),
+		updateSecretFn: updateSecretFn,
+		clock:          clock.RealClock{},
+		credChan:       make(chan struct{}),
 	}
 }
 
@@ -160,9 +157,6 @@ func (sm *SecretManager) Run(ctx context.Context, log *slog.Logger) {
 
 func (sm *SecretManager) updateSecret(ctx context.Context, now time.Time, cred auth.Credential) error {
 	id, data, err := sm.updateSecretFn(ctx, cred)
-	if sm.dropCredOnUnauthorized && errors.Is(err, httpapi.ErrUnauthorized) {
-		sm.credential = auth.Credential{}
-	}
 	if err != nil {
 		return err
 	}

@@ -13,6 +13,8 @@ import (
 	"github.com/edgelesssys/continuum/inference-proxy/internal/adapter/unstructured"
 	"github.com/edgelesssys/continuum/inference-proxy/internal/encforward"
 	"github.com/edgelesssys/continuum/inference-proxy/internal/secrets"
+	"github.com/edgelesssys/continuum/internal/oss/compat"
+	"github.com/edgelesssys/continuum/internal/oss/constants"
 	"github.com/edgelesssys/continuum/internal/oss/forwarder"
 )
 
@@ -35,21 +37,34 @@ func IsSupportedInferenceAPI(apiType string) bool {
 	}
 }
 
-// New creates InferenceAdapters for the given API types.
+// New creates InferenceAdapters for the given API types. With enforceWatermarking, the OpenAI and
+// Anthropic adapters keep generation requests watermarked ([inference.Adapter.WatermarkEnforcer]).
 func New(
 	apiTypes []string, workloadTasks []string, secrets *secrets.Secrets, ocspStatusFile string,
-	plainForwarder plainForwarder, reporter inference.UsageReporter, log *slog.Logger,
+	plainForwarder plainForwarder, reporter inference.UsageReporter, enforceWatermarking bool, log *slog.Logger,
 ) ([]InferenceAdapter, error) {
 	encForwarder := encforward.New(plainForwarder, secrets)
+	// TODO(v1.66): drop the gate and the deprecation log once v1.65 is released.
+	rejectDeprecatedWatermarkFields := compat.AtLeastMajorMinor(constants.Version(), 1, 66)
 	var adapters []InferenceAdapter
 	for _, apiType := range apiTypes {
 		var adapter InferenceAdapter
 		var err error
 		switch strings.ToLower(apiType) {
 		case InferenceAPIOpenAI:
-			adapter, err = openai.New(workloadTasks, secrets, ocspStatusFile, encForwarder, reporter, log)
+			var a *openai.Adapter
+			if a, err = openai.New(workloadTasks, secrets, ocspStatusFile, encForwarder, reporter, log); err == nil {
+				a.EnforceWatermarking = enforceWatermarking
+				a.RejectDeprecatedWatermarkFields = rejectDeprecatedWatermarkFields
+				adapter = a
+			}
 		case InferenceAPIAnthropic:
-			adapter, err = anthropic.New(workloadTasks, secrets, ocspStatusFile, encForwarder, reporter, log)
+			var a *anthropic.Adapter
+			if a, err = anthropic.New(workloadTasks, secrets, ocspStatusFile, encForwarder, reporter, log); err == nil {
+				a.EnforceWatermarking = enforceWatermarking
+				a.RejectDeprecatedWatermarkFields = rejectDeprecatedWatermarkFields
+				adapter = a
+			}
 		case InferenceAPIUnstructured:
 			adapter, err = unstructured.New(encForwarder, log)
 		default:

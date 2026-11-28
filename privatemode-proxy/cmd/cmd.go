@@ -34,6 +34,7 @@ var (
 	logFormat                     string
 	apiKeyStr                     string
 	apiKeyFallback                string
+	deferAttestation              bool
 	workspace                     string
 	apiEndpoint                   string
 	listenAddress                 string
@@ -54,11 +55,9 @@ var (
 	timeoutIdle                   time.Duration
 	timeoutUpstreamResponseHeader time.Duration
 
-	disablePromptCache    bool
-	promptCacheSalt       string
-	sharedPromptCache     bool
-	legacyPromptCacheSalt string
-	cdnBaseURL            string
+	disablePromptCache bool
+	promptCacheSalt    string
+	cdnBaseURL         string
 )
 
 // New returns the root command of the privatemode-proxy.
@@ -87,9 +86,13 @@ func New() *cobra.Command {
 	must(logging.RegisterFormatFlagCompletionFunc(cmd))
 
 	cmd.Flags().StringVar(&apiKeyStr, "api-key", "",
-		"The API key for the Privatemode API. Accepts either a direct literal or a file path prefixed with '@'. If no key is set, the proxy will not authenticate with the API.")
-	cmd.Flags().StringVar(&apiKeyFallback, "api-key-fallback", string(server.APIKeyFallbackAlways),
-		"When to use the configured API key for forwarded requests: never, always, or if-placeholder (only when the API key in the request is 'placeholder'). The default will change to never in a future release.")
+		"The API key for attestation. Accepts either a direct literal or a file path prefixed with '@'.")
+	must(cmd.MarkFlagRequired("api-key"))
+	cmd.Flags().BoolVar(&deferAttestation, "defer-attestation", false,
+		"Defer attestation until the first API request.")
+	must(cmd.Flags().MarkHidden("defer-attestation"))
+	cmd.Flags().StringVar(&apiKeyFallback, "api-key-fallback", string(server.APIKeyFallbackNever),
+		"When to use the configured API key for forwarded requests: never, always, or if-placeholder (only when the API key in the request is 'placeholder').")
 	must(cmd.RegisterFlagCompletionFunc("api-key-fallback", cobra.FixedCompletions([]string{
 		string(server.APIKeyFallbackNever), string(server.APIKeyFallbackAlways), string(server.APIKeyFallbackIfPlaceholder),
 	}, cobra.ShellCompDirectiveNoFileComp)))
@@ -120,20 +123,10 @@ func New() *cobra.Command {
 		"The grace period (in hours) for which to accept NVIDIA attestation certificates that are revoked according to the OCSP service. "+
 			"Supplying a value of 0 disables the grace period, meaning that revoked certificates are rejected immediately.")
 	// prompt caching
-	cmd.Flags().BoolVar(&disablePromptCache, "disable-prompt-cache", true,
+	cmd.Flags().BoolVar(&disablePromptCache, "disable-prompt-cache", false,
 		"Use a new random salt per request instead of sharing a cache across the proxy. Request cache_salt can still be used to achieve shared caches.")
 	cmd.Flags().StringVar(&promptCacheSalt, "prompt-cache-salt", "random",
-		"The salt used to separate prompt caches. Can either be a literal, @file, or random (one salt per proxy startup). Requires --disable-prompt-cache=false. Request cache_salt takes precedence. Literal and file salts must be valid UTF-8, at least 32 bytes and at most 128 characters, without '@', '/', '\\', or NUL.")
-	cmd.Flags().BoolVar(&sharedPromptCache, "sharedPromptCache", false,
-		"Share a prompt cache between users of the proxy. Request cache_salt takes precedence.")
-	cmd.Flags().StringVar(&legacyPromptCacheSalt, "promptCacheSalt", "",
-		"Shared cache salt: a literal of at least 32 bytes or @file. Requires --sharedPromptCache. If empty, generate one salt for the proxy lifetime.")
-	must(cmd.Flags().MarkDeprecated("sharedPromptCache", "use --disable-prompt-cache=false to enable sharing"))
-	must(cmd.Flags().MarkDeprecated("promptCacheSalt", "use --prompt-cache-salt instead"))
-	cmd.MarkFlagsMutuallyExclusive("disable-prompt-cache", "sharedPromptCache")
-	cmd.MarkFlagsMutuallyExclusive("disable-prompt-cache", "promptCacheSalt")
-	cmd.MarkFlagsMutuallyExclusive("prompt-cache-salt", "sharedPromptCache")
-	cmd.MarkFlagsMutuallyExclusive("prompt-cache-salt", "promptCacheSalt")
+		"The salt used to separate prompt caches. Can either be a literal, @file, or random (one salt per proxy startup). Request cache_salt takes precedence. Literal and file salts must be valid UTF-8, at least 32 bytes and at most 128 characters, without '@', '/', '\\', or NUL.")
 
 	cmd.Flags().BoolVar(&insecureAPIConnection, "insecure-api-connection", false,
 		"If set, the server will accept self-signed certificates from the API endpoint. Only intended for testing.")
@@ -160,51 +153,21 @@ func New() *cobra.Command {
 		"If set, the proxy dumps all requests and responses in plaintext to the '/requests' sub‑directory of the workspace. "+
 			"Only use this for debugging on a machine you control.")
 
-	// Keep camelCase aliases for one release. Share the Value so repeated flags,
-	// including slices and mixed spellings, retain the usual parsing behavior.
-	// TODO(PM-489): Remove these aliases after the compatibility release.
-	for oldName, name := range map[string]string{
-		"apiKey":                       "api-key",
-		"apiEndpoint":                  "api-endpoint",
-		"corsAllowedOrigins":           "cors-allowed-origins",
-		"manifestPath":                 "manifest-path",
-		"nvidiaOCSPAllowUnknown":       "nvidia-ocsp-allow-unknown",
-		"nvidiaOCSPRevokedGracePeriod": "nvidia-ocsp-revoked-grace-period",
-		"insecureAPIConnection":        "insecure-api-connection",
-		"tlsCertPath":                  "tls-cert-path",
-		"tlsKeyPath":                   "tls-key-path",
-		"cdnBaseURL":                   "cdn-base-url",
-		"dumpRequests":                 "dump-requests",
-	} {
-		alias := *cmd.Flags().Lookup(name)
-		alias.Name = oldName
-		cmd.Flags().AddFlag(&alias)
-		must(cmd.Flags().MarkDeprecated(oldName, "use --"+name+" instead"))
-	}
-
 	return cmd
 }
 
 func getPromptCacheSalt(cmd *cobra.Command) (string, error) {
-	if legacyPromptCacheSalt != "" && !sharedPromptCache {
-		return "", errors.New("promptCacheSalt requires sharedPromptCache")
-	}
 	if disablePromptCache && cmd.Flags().Changed("prompt-cache-salt") {
 		return "", errors.New("--prompt-cache-salt requires --disable-prompt-cache=false")
 	}
-	if disablePromptCache && !sharedPromptCache {
+	if disablePromptCache {
 		return "", nil
 	}
 	salt := promptCacheSalt
-	switch {
-	case sharedPromptCache && legacyPromptCacheSalt == "":
-		return openai.RandomPromptCacheSalt(), nil
-	case sharedPromptCache:
-		// Legacy salts are literals or files, never API-key derivation.
-		salt = legacyPromptCacheSalt
-	case salt == "api-key":
+	switch salt {
+	case "api-key":
 		return "", nil // Hidden source: derive from the authentication key of each request.
-	case salt == "random":
+	case "random":
 		return openai.RandomPromptCacheSalt(), nil
 	}
 	if path, ok := strings.CutPrefix(salt, "@"); ok {
@@ -218,9 +181,8 @@ func getPromptCacheSalt(cmd *cobra.Command) (string, error) {
 	if len(salt) < 32 {
 		return "", errors.New("prompt cache salt must be at least 32 bytes long")
 	}
-	// Match vLLM v0.30.0's validate_cache_salt restrictions for the new source flag.
-	// Keep the legacy flags' validation unchanged.
-	if !sharedPromptCache && (!utf8.ValidString(salt) || utf8.RuneCountInString(salt) > 128 || strings.ContainsAny(salt, "@/\\\x00")) {
+	// Match vLLM v0.30.0's validate_cache_salt restrictions.
+	if !utf8.ValidString(salt) || utf8.RuneCountInString(salt) > 128 || strings.ContainsAny(salt, "@/\\\x00") {
 		return "", errors.New("prompt cache salt must be valid UTF-8, at most 128 characters, and must not contain '@', '/', '\\', or NUL")
 	}
 
@@ -251,9 +213,6 @@ func runProxy(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
-	if !cmd.Flags().Changed("api-key-fallback") {
-		log.WarnContext(cmd.Context(), "API key fallback defaults to always. The default will change to never in a future release. Set --api-key-fallback explicitly to choose the desired behavior.")
-	}
 
 	if (tlsCertPath == "") != (tlsKeyPath == "") {
 		return errors.New("TLS certificate and key must be provided together")
@@ -264,22 +223,16 @@ func runProxy(cmd *cobra.Command, _ []string) error {
 		return fmt.Errorf("getting prompt cache salt: %w", err)
 	}
 
-	var apiKey *string
-	if cmd.Flags().Changed("api-key") || cmd.Flags().Changed("apiKey") {
-		// Trim '@' and read file contents
-		if path, ok := strings.CutPrefix(apiKeyStr, "@"); ok {
-			data, err := os.ReadFile(path)
-			if err != nil {
-				return fmt.Errorf("failed to read API key file %q: %w", path, err)
-			}
-			key := strings.TrimSpace(string(data))
-			apiKey = &key
-		} else {
-			// Direct literal
-			apiKey = &apiKeyStr
+	apiKey := apiKeyStr
+	if path, ok := strings.CutPrefix(apiKey, "@"); ok {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return fmt.Errorf("failed to read API key file %q: %w", path, err)
 		}
-	} else {
-		log.WarnContext(cmd.Context(), "No API key provided. The proxy will not authenticate with the API.")
+		apiKey = strings.TrimSpace(string(data))
+	}
+	if strings.TrimSpace(apiKey) == "" {
+		return errors.New("API key must not be empty")
 	}
 
 	if !nvidiaOCSPAllowUnknown && (nvidiaOCSPRevokedGracePeriod > 0) {
@@ -311,6 +264,7 @@ func runProxy(cmd *cobra.Command, _ []string) error {
 		APIEndpoint:                   apiEndpoint,
 		APIKey:                        apiKey,
 		APIKeyFallback:                fallback,
+		DeferAttestation:              deferAttestation,
 		TimeoutRead:                   timeoutRead,
 		TimeoutReadHeader:             timeoutReadHeader,
 		TimeoutWrite:                  timeoutWrite,
@@ -332,7 +286,8 @@ func runProxy(cmd *cobra.Command, _ []string) error {
 		ClientID:       clientID,
 		ModelsDocument: modelsDocument,
 	}
-	manager, _, err := setup.SecretManager(cmd.Context(), flags, log)
+	apiClient := setup.NewAPIClient(flags)
+	manager, _, err := setup.SecretManager(cmd.Context(), flags, apiClient, log)
 	if err != nil {
 		return fmt.Errorf("setting up secret manager configuration: %w", err)
 	}
@@ -354,7 +309,7 @@ func runProxy(cmd *cobra.Command, _ []string) error {
 
 	wg.Go(func() {
 		err = setup.
-			NewServer(flags, manager, log).
+			NewServer(flags, apiClient, manager, log).
 			Serve(cmd.Context(), lis, tlsConfig)
 	})
 

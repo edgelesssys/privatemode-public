@@ -91,22 +91,7 @@ data:
       "file_size_bytes": 468525105152,
       "node_selectors": [
         "privatemode.edgeless.systems/gpu-type=b300",
-        "nvidia.com/gpu.B200=true"
-      ]
-    }
-  zai-org-glm-5-3-flash: |-
-    {
-      "model_source": "https://huggingface.co/zai-org/GLM-5.3-Flash",
-      "commit_hash": "04c4e9e95c5da8862dced7e5056455116f83a7e0",
-      "excluded_files": "",
-      "root_hash": "cf61e9b6c80c3bed9524c972aa89610a7c691d0ff00cb42774eb0083a8100591",
-      "hash_offset": "328366215168",
-      "erofs_version": "1.9.4",
-      "veritysetup_version": "2.8.6",
-      "file_size_bytes": 330951790592,
-      "node_selectors": [
-        "privatemode.edgeless.systems/gpu-type=b300",
-        "nvidia.com/gpu.B200=true"
+        "privatemode.edgeless.systems/gpu-type=b200"
       ]
     }
   qwen-qwen3-0-6b: |-
@@ -149,7 +134,7 @@ data:
       "file_size_bytes": 206086352896,
       "node_selectors": [
         "privatemode.edgeless.systems/gpu-type=b300",
-        "nvidia.com/gpu.B200=true"
+        "privatemode.edgeless.systems/gpu-type=b200"
       ]
     }
   nvidia-glm-5-3-nvfp4: |-
@@ -164,6 +149,6 @@ data:
       "file_size_bytes": 467840147456,
       "node_selectors": [
         "privatemode.edgeless.systems/gpu-type=b300",
-        "nvidia.com/gpu.B200=true"
+        "privatemode.edgeless.systems/gpu-type=b200"
       ]
     }

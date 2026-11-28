@@ -280,11 +280,7 @@ func (c *Client) Initialize(ctx context.Context, expectedManifest []byte) error 
 	secretClient := secretclient.New(c.httpClient, apiHost, c.extraHTTPHeaders)
 	secretUpdater := updater.New(secretClient, meshCAAdapter, c.log.WithGroup("secret-updater"))
 
-	// Creating a [Client] already requires an API key, so there's
-	// no need to drop it on unauthorized errors.
-	apiKeyDropOnUnauthorized := false
-
-	c.secretManager = secretmanager.New(secretUpdater.UpdateSecret, apiKeyDropOnUnauthorized)
+	c.secretManager = secretmanager.New(secretUpdater.UpdateSecret)
 
 	c.log.DebugContext(ctx, "Offering credential")
 	if err := c.secretManager.OfferCredential(ctx, c.cred); err != nil {

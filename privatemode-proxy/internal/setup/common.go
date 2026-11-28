@@ -23,8 +23,9 @@ type Flags struct {
 	ManifestPath                  string
 	InsecureAPIConnection         bool
 	APIEndpoint                   string
-	APIKey                        *string
+	APIKey                        string
 	APIKeyFallback                server.APIKeyFallback
+	DeferAttestation              bool
 	TimeoutRead                   time.Duration
 	TimeoutReadHeader             time.Duration
 	TimeoutWrite                  time.Duration
@@ -45,15 +46,18 @@ type ContrastFlags struct {
 	CDNBaseURL string
 }
 
-// NewServer creates a new server instance.
-func NewServer(flags Flags, manager *secretmanager.SecretManager, log *slog.Logger) *server.Server {
+// NewAPIClient creates the client for all requests to the API endpoint.
+func NewAPIClient(flags Flags) *http.Client {
 	transport := httputil.NewTransport()
 	transport.ResponseHeaderTimeout = flags.TimeoutUpstreamResponseHeader
 	if flags.InsecureAPIConnection {
 		transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
 	}
-	client := &http.Client{Transport: transport}
+	return &http.Client{Transport: transport}
+}
 
+// NewServer creates a new server instance.
+func NewServer(flags Flags, client *http.Client, manager *secretmanager.SecretManager, log *slog.Logger) *server.Server {
 	opts := server.Opts{
 		APIEndpoint:                  flags.APIEndpoint,
 		APIKey:                       flags.APIKey,

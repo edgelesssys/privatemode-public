@@ -1,0 +1,98 @@
+"""Resolve serving dependencies without building or importing vLLM.
+
+The source-built image needs a complete serving lock, including audio extras,
+whose native dependencies are ABI-compatible with the build's Torch/CUDA stack.
+This resolver constrains those versions and the pinned media wheel URLs,
+explicitly supplies FlashInfer cubins and architecture-specific JIT caches (not
+on PyPI), and writes runtime-wheels.json through lock-build-deps.py. It runs
+during upgrades, not image builds or startup.
+
+Run in nix develop with the vLLM version as the only argument. The resolver uses
+upstream wheel metadata, but excludes that wheel from the result: the package
+always builds vLLM itself. Review the generated URLs, versions and hashes.
+"""
+
+import json
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+package = Path(__file__).resolve().parent
+build = json.loads((package / "wheels.json").read_text())
+previous = json.loads((package / "runtime-wheels.json").read_text())
+cubins = next(wheel for wheel in previous if wheel["name"] == "flashinfer-cubin")
+jit_cache = [
+    wheel for wheel in previous if wheel["name"].startswith("flashinfer-jit-cache")
+]
+with tempfile.TemporaryDirectory() as directory:
+    directory = Path(directory)
+    requirements = directory / "requirements.txt"
+    requirements.write_text(
+        f"vllm[audio]=={sys.argv[1]}\n"
+        f"flashinfer-cubin @ {cubins['url']}\n"
+        # Retain NIXL for the chart's patched KV-transfer support. Keep its
+        # release pin in sync with upstream requirements/kv_connectors.txt.
+        "nixl==1.5.0\n"
+    )
+    constraints = directory / "constraints.txt"
+    constraints.write_text(
+        "".join(
+            f"{wheel['name']} @ {wheel['url']}\n"
+            for wheel in build
+            if wheel["name"] in ("torch", "triton")
+            or wheel["name"].startswith("nvidia-")
+        )
+        + "".join(
+            f"{wheel['name']} @ {wheel['url']}\n"
+            for wheel in previous
+            if wheel["name"]
+            in (
+                "torchaudio",
+                "torchvision",
+                "av",
+                "scipy",
+                "soundfile",
+                "soxr",
+            )
+        )
+    )
+    lock = directory / "pylock.toml"
+    subprocess.run(
+        [
+            "uv",
+            "pip",
+            "compile",
+            str(requirements),
+            "--constraint",
+            str(constraints),
+            "--python-version",
+            "3.12",
+            "--python-platform",
+            "x86_64-manylinux_2_39",
+            "--only-binary",
+            ":all:",
+            "--no-header",
+            "--format",
+            "pylock.toml",
+            "--output-file",
+            str(lock),
+        ],
+        check=True,
+        stdout=subprocess.DEVNULL,
+    )
+    result = subprocess.check_output(
+        [sys.executable, str(package / "lock-build-deps.py"), str(lock), "vllm"],
+        text=True,
+    )
+    # Speech-to-text decodes with PyAV (stt_audio_lockdown.patch); torchcodec
+    # and the system FFmpeg it loads are not shipped.
+    resolved = [w for w in json.loads(result) if w["name"] != "torchcodec"]
+    flashinfer = next(w for w in resolved if w["name"] == "flashinfer-python")
+    # Retain the reviewed CUDA/architecture subset. Resolving the shim would
+    # pull every architecture; runtime.nix specializes its dependency metadata.
+    # Fail an upgrade rather than silently retaining incompatible cache wheels.
+    assert all(w["version"].split("+")[0] == flashinfer["version"] for w in jit_cache)
+    resolved.extend(jit_cache)
+    resolved.sort(key=lambda wheel: wheel["name"])
+    (package / "runtime-wheels.json").write_text(json.dumps(resolved, indent=2) + "\n")

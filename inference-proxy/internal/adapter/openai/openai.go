@@ -26,8 +26,9 @@ import (
 // Adapter implements an InferenceAdapter for OpenAI API.
 type Adapter struct {
 	*inference.Adapter
-	mutators              openai.DefaultRequestMutators
-	legacyCacheSaltHasher forwarder.RequestMutator
+	mutators                    openai.DefaultRequestMutators
+	legacyCacheSaltHasher       forwarder.RequestMutator
+	deprecatedImageFormatLogger forwarder.RequestMutator
 }
 
 // New creates a new InferenceAdapter for the OpenAI API.
@@ -38,9 +39,10 @@ func New(workloadTasks []string, secrets inference.SecretGetter, ocspStatusFile 
 	}
 
 	return &Adapter{
-		Adapter:               baseAdapter,
-		mutators:              openai.GetDefaultRequestMutators(openai.RandomPromptCacheSalt, log),
-		legacyCacheSaltHasher: inference.LegacyCacheSaltHasher(log),
+		Adapter:                     baseAdapter,
+		mutators:                    openai.GetDefaultRequestMutators(openai.RandomPromptCacheSalt, log),
+		legacyCacheSaltHasher:       inference.LegacyCacheSaltHasher(log),
+		deprecatedImageFormatLogger: mutators.DeprecatedImageFormatLogger(log),
 	}, nil
 }
 
@@ -207,9 +209,12 @@ func (a *Adapter) forwardChatCompletionsRequest(w http.ResponseWriter, r *http.R
 		forwarder.RequestMutatorChain(
 			validateAnonymousRequest,
 			mutators.StrictJSONValidator,
+			inference.EngineLimitValidator,
+			a.WatermarkEnforcer,
 			a.mutators.CacheSaltValidator,
 			a.legacyCacheSaltHasher,
 			a.mutators.MediaContentValidator,
+			a.deprecatedImageFormatLogger,
 			a.mutators.StreamUsageReportingInjector,
 		),
 		// TODO: remove once clients have caught up.

@@ -50,7 +50,7 @@ const (
 
 // Server implements the HTTP server for the API gateway.
 type Server struct {
-	apiKey                       *string
+	apiKey                       string
 	apiKeyFallback               APIKeyFallback
 	timeoutRead                  time.Duration
 	timeoutReadHeader            time.Duration
@@ -72,7 +72,7 @@ type Server struct {
 // Opts are the options for creating a new [Server].
 type Opts struct {
 	APIEndpoint                  string
-	APIKey                       *string
+	APIKey                       string
 	APIKeyFallback               APIKeyFallback
 	ProtocolScheme               forwarder.ProtocolScheme
 	TimeoutRead                  time.Duration
@@ -108,7 +108,7 @@ type secretManager interface {
 func New(client *http.Client, sm secretManager, opts Opts, log *slog.Logger) *Server {
 	fwd := forwarder.New(client, opts.APIEndpoint, opts.ProtocolScheme, forwarder.UpstreamAPI, log)
 	if opts.APIKeyFallback == "" {
-		opts.APIKeyFallback = APIKeyFallbackAlways
+		opts.APIKeyFallback = APIKeyFallbackNever
 	}
 
 	return &Server{
@@ -150,9 +150,9 @@ func (s *Server) Serve(ctx context.Context, lis net.Listener, tlsConfig *tls.Con
 
 // GetHandler returns an HTTP handler that routes requests to the appropriate handler.
 func (s *Server) GetHandler() http.Handler {
-	// API routes take credentials. Unmatched routes (404/405) and readiness don't.
+	// API routes initialize deferred attestation. Unmatched routes (404/405) and readiness don't.
 	api := func(h http.HandlerFunc) http.Handler {
-		handler := passAuthToSecretManagerMiddleware(h, s.sm)
+		handler := s.deferredAttestationMiddleware(h)
 		if strings.TrimSpace(s.dumpRequestsDir) != "" {
 			handler = middleware.DumpRequestAndResponse(handler, s.log, s.dumpRequestsDir)
 		}
@@ -227,15 +227,14 @@ func addRequestID(next http.Handler) http.Handler {
 	})
 }
 
-// passAuthToSecretManagerMiddleware extracts the bearer token from the request and passes it to
-// the secret manager.
-func passAuthToSecretManagerMiddleware(next http.Handler, sm secretManager) http.Handler {
+// deferredAttestationMiddleware offers the configured API key to the secret manager,
+// initializing attestation and secret exchange on the first API request when
+// --defer-attestation is enabled.
+func (s *Server) deferredAttestationMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if apiKey, err := auth.GetAuth(auth.Bearer, r.Header); err == nil {
-			if err := sm.OfferCredential(r.Context(), auth.APIKey(apiKey)); err != nil {
-				forwarder.HTTPError(w, r, http.StatusUnauthorized, "trying API key: %s", err)
-				return
-			}
+		if err := s.sm.OfferCredential(r.Context(), auth.APIKey(s.apiKey)); err != nil {
+			forwarder.HTTPError(w, r, http.StatusInternalServerError, "trying API key: %s", err)
+			return
 		}
 		next.ServeHTTP(w, r)
 	})
@@ -439,9 +438,9 @@ func (s *Server) forwardUnencrypted(w http.ResponseWriter, r *http.Request) {
 // setStaticRequestHeaders sets static headers for the request. These are the header values
 // that are guaranteed to be immutable over a request's lifetime.
 func (s *Server) setStaticRequestHeaders(r *http.Request) {
-	if s.apiKey != nil && (s.apiKeyFallback == APIKeyFallbackAlways ||
-		(s.apiKeyFallback == APIKeyFallbackIfPlaceholder && r.Header.Get("Authorization") == "Bearer placeholder")) {
-		r.Header.Set("Authorization", fmt.Sprintf("%s %s", auth.Bearer, *s.apiKey))
+	if s.apiKeyFallback == APIKeyFallbackAlways ||
+		(s.apiKeyFallback == APIKeyFallbackIfPlaceholder && r.Header.Get("Authorization") == "Bearer placeholder") {
+		r.Header.Set("Authorization", fmt.Sprintf("%s %s", auth.Bearer, s.apiKey))
 	}
 	r.Header.Set(constants.PrivatemodeVersionHeader, constants.Version())
 	r.Header.Set(constants.PrivatemodeOSHeader, runtime.GOOS)

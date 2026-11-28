@@ -5,7 +5,7 @@ podLabels: {}
 podAnnotations: {}
 initContainers: []
 image:
-  image: ghcr.io/edgelesssys/privatemode/privatemode-proxy:v1.64.1-pre
+  image: ghcr.io/edgelesssys/privatemode/privatemode-proxy@sha256:d3253761003c7f548b6cde7c32addc314ba15b2326a7254008cf494dcf0e83e2
   pullPolicy: IfNotPresent
   restartPolicy: Always
 service:
@@ -43,7 +43,6 @@ affinity: {}
 config:
   # API key configuration
   apiKey:
-    enabled: true
     # Name of the Kubernetes Secret containing the API key under the key "apiKey".
     apiKeySecretName: 'privatemode-api-key'
     # When to use the configured key for forwarded requests: never, always, or if-placeholder.
@@ -80,7 +79,7 @@ config:
     configMapName: ''
     fileName: 'ca-bundle.crt'
   sharedPromptCache:
-    enabled: false
+    enabled: true
     # Salt source passed to --prompt-cache-salt when sharing is enabled.
     # Ignored when a salt Secret is configured below.
     saltSource: 'random'

@@ -2,9 +2,9 @@ apiVersion: apps/v1
 kind: StatefulSet
 metadata:
   name: secret-service
-  namespace: continuum-13d78c
+  namespace: continuum-c26fa4
   labels:
-    app.kubernetes.io/instance: '13d78c'
+    app.kubernetes.io/instance: 'c26fa4'
 spec:
   replicas: 3
   serviceName: secret-service-headless
@@ -15,14 +15,14 @@ spec:
     metadata:
       labels:
         app: secret-service
-        app.kubernetes.io/instance: '13d78c'
+        app.kubernetes.io/instance: 'c26fa4'
         privatemode.edgeless.systems/environment: 'production'
         privatemode.edgeless.systems/delete-when: coordinator-recovered
     spec:
       runtimeClassName: contrast-cc
       containers:
         - name: secret-service
-          image: 'ghcr.io/edgelesssys/privatemode/secret-service:v1.64.0@sha256:3fba87f35ee11fa08acccdae93347943ef17a364246e64165f4ab6e9caba0dc5'
+          image: 'ghcr.io/edgelesssys/privatemode/secret-service:v1.65.0@sha256:d47411b58f52fe76498b7f9cff2d9d88e083213975b79c1f0778df034bd2555b'
           resources:
             requests:
               memory: 2Gi
@@ -32,7 +32,7 @@ spec:
           args:
             - |
               exec /bin/secret-service \
-                --k8s-namespace=continuum-13d78c \
+                --k8s-namespace=continuum-c26fa4 \
                 $([ "${HOSTNAME##*-}" = "0" ] && echo "--may-bootstrap") \
                 --etcd-server-cert=/contrast/tls-config/certChain.pem \
                 --etcd-server-key=/contrast/tls-config/key.pem \
@@ -66,10 +66,10 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: workload-deepseek-ocr-2
-  namespace: continuum-13d78c
+  namespace: continuum-c26fa4
   labels:
     app: workload-deepseek-ocr-2
-    app.kubernetes.io/instance: '13d78c'
+    app.kubernetes.io/instance: 'c26fa4'
 spec:
   selector:
     matchLabels:
@@ -78,7 +78,7 @@ spec:
     metadata:
       labels:
         app: workload-deepseek-ocr-2
-        app.kubernetes.io/instance: '13d78c'
+        app.kubernetes.io/instance: 'c26fa4'
         privatemode.edgeless.systems/environment: 'production'
         privatemode.edgeless.systems/delete-when: coordinator-recovered
         privatemode.edgeless.systems/workload: ""
@@ -91,7 +91,7 @@ spec:
       runtimeClassName: contrast-cc-metal-qemu-snp-gpu
       initContainers:
         - name: kernel-log
-          image: ghcr.io/edgelesssys/privatemode/kernel-log:v1.64.0@sha256:a4faea1a5098f04aca84b969396dbecbb133c1ff171ab7d144e787a809b3d634
+          image: ghcr.io/edgelesssys/privatemode/kernel-log:v1.65.0@sha256:d7df9c398df352cdda61b3ecb912ca4b0c6c735bcb3baf107db8d884a7b5dc36
           restartPolicy: Always
           securityContext:
             allowPrivilegeEscalation: false
@@ -110,7 +110,7 @@ spec:
               mountPath: /var/run/continuum
             - mountPath: /contrast
               name: contrast-secrets
-          image: ghcr.io/edgelesssys/privatemode/attestation-agent:v1.64.0@sha256:7a9bdea69f2311f859bc659dea1b2ce0b2b369723c585416ba5685ade6b0b882
+          image: ghcr.io/edgelesssys/privatemode/attestation-agent:v1.65.0@sha256:6ee138f585cf885870168d4b0be1b73259e7d4831029b8dca4c424919c2f4360
           env:
             - name: NVIDIA_VISIBLE_DEVICES
               value: "all"
@@ -127,7 +127,7 @@ spec:
               add:
                 - SYS_ADMIN
         - name: disk-mounter-deepseek-ocr-2-0
-          image: ghcr.io/edgelesssys/privatemode/disk-mounter:v1.64.0@sha256:f66f2ea5feb4a39ec4f8ec1e464e7d911ee2f67ef468603cb80fbcbf341ec931
+          image: ghcr.io/edgelesssys/privatemode/disk-mounter:v1.65.0@sha256:51d1049658d5d7020942d0721042edd0b570256593704922b826c60a5d0f82f9
           command:
             - /bin/sh
             - -ec
@@ -154,8 +154,9 @@ spec:
               devicePath: /dev/modelweights-deepseek-ocr-2-0
       containers:
         - name: workload-deepseek-ocr-2-0
-          image: docker.io/vllm/vllm-openai:v0.32.0-x86_64-zstd@sha256:9aa9a68bd05030a676652ebd41221263748acd055ff9f0f223d4b9e710d98b67
+          image: ghcr.io/edgelesssys/vllm:nix@sha256:27184770d30a49634336c7eab7428902e6b89e3f5896422eb3b4b838830b36ff
           securityContext:
+            readOnlyRootFilesystem: true
             runAsUser: 0
             runAsGroup: 0
             allowPrivilegeEscalation: false
@@ -198,14 +199,22 @@ spec:
               value: "8"
             - name: VLLM_ENGINE_READY_TIMEOUT_S
               value: "2400"
-            - name: VLLM_MEDIA_URL_ALLOW_REDIRECTS
-              value: "0"
-            - name: PYTHONPATH
-              value: /vllm-workspace
+            - name: VLLM_MEDIA_CONNECTOR
+              value: locked
+            - name: VLLM_ALLOWED_IMAGE_FORMATS
+              value: PNG,JPEG,WEBP,GIF,TIFF,BMP,JPEG2000,AVIF,PPM,TGA,PCX
+            - name: PRIVATEMODE_START_MARKER
+              value: "/var/run/workload-marker/deepseek-ocr-2-0"
+            - name: PRIVATEMODE_RESTRICT_NETWORK
+              value: "1"
+            - name: PRIVATEMODE_UID
+              value: "10001"
             - name: VLLM_ANTHROPIC_USAGE_STREAM_INTERVAL
               value: "20"
             - name: PRIVATEMODE_STAT_LOGGER_URL
               value: 'http://127.0.0.1:8285/SubmitStatsEvents'
+            - name: VLLM_PLUGINS
+              value: "privatemode_media_connector,privatemode_stat_logger"
             - name: TRITON_ALLOW_NON_CONSTEXPR_GLOBALS
               value: "1"
             - name: OTEL_SERVICE_NAME
@@ -216,66 +225,12 @@ spec:
               value: "expandable_segments:True"
             - name: NVIDIA_VISIBLE_DEVICES
               value: "all"
-          command:
-            - /bin/bash
-            - -ec
-            - |
-              # Publish a fresh token for the inference-proxy restart detection.
-              cat /proc/sys/kernel/random/uuid > '/var/run/workload-marker/deepseek-ocr-2-0.tmp'
-              mv '/var/run/workload-marker/deepseek-ocr-2-0.tmp' '/var/run/workload-marker/deepseek-ocr-2-0'
-              mkdir -p /vllm-workspace
-              echo "Installing deepseek_logits_processor.py"
-              install -D -m 644 /untrusted-vllm-patch/vllm-patch-deepseek-logits-processor-py/deepseek_logits_processor.py /vllm-workspace/deepseek_logits_processor.py
-              if [ $(sha256sum /vllm-workspace/deepseek_logits_processor.py | cut -d ' ' -f 1) != '1bae5493050e79db94722b53165a1fb5ac6031a9bc5086fe451f2363e12b4c5b' ]; then echo deepseek_logits_processor.py hash mismatch: $(sha256sum /vllm-workspace/deepseek_logits_processor.py | cut -d ' ' -f 1); exit 1; fi
-              echo "Installing privatemode-stat-logger/privatemode_stat_logger.py"
-              install -D -m 644 /untrusted-vllm-patch/vllm-patch-privatemode-stat-logger-privatemode-stat-logger-py/privatemode_stat_logger.py /vllm-workspace/privatemode-stat-logger/privatemode_stat_logger.py
-              if [ $(sha256sum /vllm-workspace/privatemode-stat-logger/privatemode_stat_logger.py | cut -d ' ' -f 1) != '223a2337d47cf0e86d3e7ad55bbc9ce3cd5e41d10f611814373fe54d397bddc6' ]; then echo privatemode-stat-logger/privatemode_stat_logger.py hash mismatch: $(sha256sum /vllm-workspace/privatemode-stat-logger/privatemode_stat_logger.py | cut -d ' ' -f 1); exit 1; fi
-              echo "Installing privatemode-stat-logger/pyproject.toml"
-              install -D -m 644 /untrusted-vllm-patch/vllm-patch-privatemode-stat-logger-pyproject-toml/pyproject.toml /vllm-workspace/privatemode-stat-logger/pyproject.toml
-              if [ $(sha256sum /vllm-workspace/privatemode-stat-logger/pyproject.toml | cut -d ' ' -f 1) != '4c1a7b6fbfd6801445b3f9d3cc09953cd9af518ec997a319796a84e7278b6a21' ]; then echo privatemode-stat-logger/pyproject.toml hash mismatch: $(sha256sum /vllm-workspace/privatemode-stat-logger/pyproject.toml | cut -d ' ' -f 1); exit 1; fi
-              echo "Installing restrict-vllm-network.py"
-              install -D -m 644 /untrusted-vllm-patch/vllm-patch-restrict-vllm-network-py/restrict-vllm-network.py /vllm-workspace/restrict-vllm-network.py
-              if [ $(sha256sum /vllm-workspace/restrict-vllm-network.py | cut -d ' ' -f 1) != '266a0927ea919db3d1ae35e221cef2ee0701d051f2bbebb3be08fd385a7864a2' ]; then echo restrict-vllm-network.py hash mismatch: $(sha256sum /vllm-workspace/restrict-vllm-network.py | cut -d ' ' -f 1); exit 1; fi
-              echo "Installing skip_special_tokens.patch"
-              install -D -m 644 /untrusted-vllm-patch/vllm-patch-skip-special-tokens-patch/skip_special_tokens.patch /vllm-workspace/skip_special_tokens.patch
-              if [ $(sha256sum /vllm-workspace/skip_special_tokens.patch | cut -d ' ' -f 1) != 'b0be9dcf7c568e3bb3ee1065483646601f935eefc0c1f25c71d92db56d438b08' ]; then echo skip_special_tokens.patch hash mismatch: $(sha256sum /vllm-workspace/skip_special_tokens.patch | cut -d ' ' -f 1); exit 1; fi
-              patch --batch --fuzz=0 -p1 -d /usr/local/lib/python3.12/dist-packages < /vllm-workspace/skip_special_tokens.patch
-              echo "Installing anthropic_usage_stream.patch"
-              install -D -m 644 /untrusted-vllm-patch/vllm-patch-anthropic-usage-stream-patch/anthropic_usage_stream.patch /vllm-workspace/anthropic_usage_stream.patch
-              if [ $(sha256sum /vllm-workspace/anthropic_usage_stream.patch | cut -d ' ' -f 1) != '06105898fa8effe733857487d957de8098617d76e1ab3cc4b19fec86170cdfe6' ]; then echo anthropic_usage_stream.patch hash mismatch: $(sha256sum /vllm-workspace/anthropic_usage_stream.patch | cut -d ' ' -f 1); exit 1; fi
-              patch --batch --fuzz=0 -p1 -d /usr/local/lib/python3.12/dist-packages < /vllm-workspace/anthropic_usage_stream.patch
-              echo "Installing dump_input_anonymization.patch"
-              install -D -m 644 /untrusted-vllm-patch/vllm-patch-dump-input-anonymization-patch/dump_input_anonymization.patch /vllm-workspace/dump_input_anonymization.patch
-              if [ $(sha256sum /vllm-workspace/dump_input_anonymization.patch | cut -d ' ' -f 1) != '0570de23f063309ba7a7cab12dfb18d42c7d5876c16b77d46d9fd20bd9a41c0d' ]; then echo dump_input_anonymization.patch hash mismatch: $(sha256sum /vllm-workspace/dump_input_anonymization.patch | cut -d ' ' -f 1); exit 1; fi
-              patch --batch --fuzz=0 -p1 -d /usr/local/lib/python3.12/dist-packages < /vllm-workspace/dump_input_anonymization.patch
-              echo "Installing transcriptions_stream_usage.patch"
-              install -D -m 644 /untrusted-vllm-patch/vllm-patch-transcriptions-stream-usage-patch/transcriptions_stream_usage.patch /vllm-workspace/transcriptions_stream_usage.patch
-              if [ $(sha256sum /vllm-workspace/transcriptions_stream_usage.patch | cut -d ' ' -f 1) != '2c146fd3c9ee1636ab2fe650f941f6cbf987e258e34d73d2e8be094929a56009' ]; then echo transcriptions_stream_usage.patch hash mismatch: $(sha256sum /vllm-workspace/transcriptions_stream_usage.patch | cut -d ' ' -f 1); exit 1; fi
-              patch --batch --fuzz=0 -p1 -d /usr/local/lib/python3.12/dist-packages < /vllm-workspace/transcriptions_stream_usage.patch
-              echo "Installing cc_disable_uva.patch"
-              install -D -m 644 /untrusted-vllm-patch/vllm-patch-cc-disable-uva-patch/cc_disable_uva.patch /vllm-workspace/cc_disable_uva.patch
-              if [ $(sha256sum /vllm-workspace/cc_disable_uva.patch | cut -d ' ' -f 1) != 'c66c308dd302e9fa73ac50f1d58d8151853a2a8065ff54048d6185a14db5ff9e' ]; then echo cc_disable_uva.patch hash mismatch: $(sha256sum /vllm-workspace/cc_disable_uva.patch | cut -d ' ' -f 1); exit 1; fi
-              patch --batch --fuzz=0 -p1 -d /usr/local/lib/python3.12/dist-packages < /vllm-workspace/cc_disable_uva.patch
-              echo "Installing cc_staged_copies.patch"
-              install -D -m 644 /untrusted-vllm-patch/vllm-patch-cc-staged-copies-patch/cc_staged_copies.patch /vllm-workspace/cc_staged_copies.patch
-              if [ $(sha256sum /vllm-workspace/cc_staged_copies.patch | cut -d ' ' -f 1) != '8ba1a345f3de490172a33a7ce6c64f40bacdbe20e2b50e33ffd1e83248efae35' ]; then echo cc_staged_copies.patch hash mismatch: $(sha256sum /vllm-workspace/cc_staged_copies.patch | cut -d ' ' -f 1); exit 1; fi
-              patch --batch --fuzz=0 -p1 -d /usr/local/lib/python3.12/dist-packages < /vllm-workspace/cc_staged_copies.patch
-              # --no-build-isolation builds without a venv using setuptools.
-              # --offline verifies the declared dependencies are present without using network.
-              uv pip install --system --no-build-isolation --offline /vllm-workspace/privatemode-stat-logger
-              # Each model gets a separate UID for independent bootstrap and restarts.
-              vllm_uid=10001
-              python3 -I -S /vllm-workspace/restrict-vllm-network.py "$vllm_uid"
-              exec env HOME=/vllm-workspace setpriv --reuid="$vllm_uid" --regid="$vllm_uid" --clear-groups \
-                --bounding-set=-all --inh-caps=-all --ambient-caps=-all --no-new-privs \
-                vllm serve "$@"
-            - _
           args:
+            - serve
             - '/mnt/modelweights-deepseek-ocr-2-0'
             - '--host=127.0.0.1'
             - '--port=8000'
             - '--enable-prompt-tokens-details'
-            - '--allowed-media-domains=/'
             - '--mm-hasher-algorithm=sha256'
             - '--gpu-memory-utilization=0.1'
             - '--kv-cache-memory-bytes=67.81g'
@@ -297,99 +252,10 @@ spec:
               mountPropagation: HostToContainer
             - name: workload-start-marker
               mountPath: '/var/run/workload-marker'
-            - name: vllm-pylock
-              mountPath: /untrusted-pylock
-              readOnly: true
-            - name: vllm-patch-anthropic-usage-stream-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-anthropic-usage-stream-patch
-              readOnly: true
-            - name: vllm-patch-cc-disable-uva-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-cc-disable-uva-patch
-              readOnly: true
-            - name: vllm-patch-cc-staged-copies-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-cc-staged-copies-patch
-              readOnly: true
-            - name: vllm-patch-chat-template-glm-5-3-flash-jinja
-              mountPath: /untrusted-vllm-patch/vllm-patch-chat-template-glm-5-3-flash-jinja
-              readOnly: true
-            - name: vllm-patch-chat-template-glm-5-3-jinja
-              mountPath: /untrusted-vllm-patch/vllm-patch-chat-template-glm-5-3-jinja
-              readOnly: true
-            - name: vllm-patch-deepseek-logits-processor-py
-              mountPath: /untrusted-vllm-patch/vllm-patch-deepseek-logits-processor-py
-              readOnly: true
-            - name: vllm-patch-dump-input-anonymization-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-dump-input-anonymization-patch
-              readOnly: true
-            - name: vllm-patch-eager-nccl-groups-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-eager-nccl-groups-patch
-              readOnly: true
-            - name: vllm-patch-flashkda-prefill-workspace-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-flashkda-prefill-workspace-patch
-              readOnly: true
-            - name: vllm-patch-generation-config-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-generation-config-patch
-              readOnly: true
-            - name: vllm-patch-generation-config-voxtral-json
-              mountPath: /untrusted-vllm-patch/vllm-patch-generation-config-voxtral-json
-              readOnly: true
-            - name: vllm-patch-glm47-prompt-closes-reasoning-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-glm47-prompt-closes-reasoning-patch
-              readOnly: true
-            - name: vllm-patch-glm-logits-processor-py
-              mountPath: /untrusted-vllm-patch/vllm-patch-glm-logits-processor-py
-              readOnly: true
-            - name: vllm-patch-language-penalty-py
-              mountPath: /untrusted-vllm-patch/vllm-patch-language-penalty-py
-              readOnly: true
-            - name: vllm-patch-nixl-agent-config-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-nixl-agent-config-patch
-              readOnly: true
-            - name: vllm-patch-nixl-lease-fence-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-nixl-lease-fence-patch
-              readOnly: true
-            - name: vllm-patch-no-tools-tool-call-ban-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-no-tools-tool-call-ban-patch
-              readOnly: true
-            - name: vllm-patch-preload-gpt-oss-120b-tokenizer-sh
-              mountPath: /untrusted-vllm-patch/vllm-patch-preload-gpt-oss-120b-tokenizer-sh
-              readOnly: true
-            - name: vllm-patch-repetition-detection-cap-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-repetition-detection-cap-patch
-              readOnly: true
-            - name: vllm-patch-restrict-vllm-network-py
-              mountPath: /untrusted-vllm-patch/vllm-patch-restrict-vllm-network-py
-              readOnly: true
-            - name: vllm-patch-sitecustomize-py
-              mountPath: /untrusted-vllm-patch/vllm-patch-sitecustomize-py
-              readOnly: true
-            - name: vllm-patch-skip-special-tokens-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-skip-special-tokens-patch
-              readOnly: true
-            - name: vllm-patch-sparse-indexer-empty-chunk-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-sparse-indexer-empty-chunk-patch
-              readOnly: true
-            - name: vllm-patch-structured-output-json-separators-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-structured-output-json-separators-patch
-              readOnly: true
-            - name: vllm-patch-torchcodec-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-torchcodec-patch
-              readOnly: true
-            - name: vllm-patch-transcriptions-stream-usage-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-transcriptions-stream-usage-patch
-              readOnly: true
-            - name: vllm-patch-validate-transfer-events-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-validate-transfer-events-patch
-              readOnly: true
-            - name: vllm-patch-voxtral-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-voxtral-patch
-              readOnly: true
-            - name: vllm-patch-privatemode-stat-logger-privatemode-stat-logger-py
-              mountPath: /untrusted-vllm-patch/vllm-patch-privatemode-stat-logger-privatemode-stat-logger-py
-              readOnly: true
-            - name: vllm-patch-privatemode-stat-logger-pyproject-toml
-              mountPath: /untrusted-vllm-patch/vllm-patch-privatemode-stat-logger-pyproject-toml
-              readOnly: true
+            - name: vllm-workspace-0
+              mountPath: /vllm-workspace
+            - name: vllm-tmp-0
+              mountPath: /tmp
           resources:
             requests:
               cpu: "3"
@@ -399,7 +265,7 @@ spec:
               memory: 64Gi
               "nvidia.com/GH100_H100_PCIE": 1
         - name: inference-proxy-deepseek-ocr-2-0
-          image: ghcr.io/edgelesssys/privatemode/inference-proxy:v1.64.0@sha256:c806a33f7d340ffa9db53ba73ecca40c1d582b0d7e14474631903b1d83fdd07d
+          image: ghcr.io/edgelesssys/privatemode/inference-proxy:v1.65.0@sha256:95386432ffd2bce919459738beb6da6d13b7223f1a8e41b748ce60cf7d1fc66d
           ports:
             - containerPort: 8085
             - containerPort: 8185
@@ -415,7 +281,7 @@ spec:
             - '--workload-reachability-url=http://127.0.0.1:8000/v1/models'
             - '--workload-start-marker=/var/run/workload-marker/deepseek-ocr-2-0'
             - '--workload-metrics=http://127.0.0.1:8000/metrics'
-            - '--secret-svc-address=secret-service-internal.continuum-13d78c.svc.cluster.local'
+            - '--secret-svc-address=secret-service-internal.continuum-c26fa4.svc.cluster.local'
             - '--etcd-member-cert=/contrast/tls-config/certChain.pem'
             - '--etcd-member-key=/contrast/tls-config/key.pem'
             - '--etcd-ca=/contrast/tls-config/mesh-ca.pem'
@@ -423,7 +289,7 @@ spec:
             - '--identity-key-path=/var/run/secrets/identity/tls.key'
             - '--identity-ca-path=/var/run/secrets/identity/ca.crt'
             - '--workload-tasks=generate,vision'
-            - '--usage-collector-endpoint=usage-collector.continuum-13d78c.svc.cluster.local:3000'
+            - '--usage-collector-endpoint=usage-collector.continuum-c26fa4.svc.cluster.local:3000'
             - '--otlp-traces-endpoint=continuum-infra-monitoring-alloy.continuum-infra.svc.cluster.local:4317'
             - '--trace-listen-port=4317'
           readinessProbe:
@@ -480,99 +346,12 @@ spec:
         - emptyDir:
             medium: Memory
           name: workload-start-marker
-        - name: vllm-pylock
-          configMap:
-            name: vllm-pylock
-        - name: vllm-patch-anthropic-usage-stream-patch
-          configMap:
-            name: vllm-patch-anthropic-usage-stream-patch
-        - name: vllm-patch-cc-disable-uva-patch
-          configMap:
-            name: vllm-patch-cc-disable-uva-patch
-        - name: vllm-patch-cc-staged-copies-patch
-          configMap:
-            name: vllm-patch-cc-staged-copies-patch
-        - name: vllm-patch-chat-template-glm-5-3-flash-jinja
-          configMap:
-            name: vllm-patch-chat-template-glm-5-3-flash-jinja
-        - name: vllm-patch-chat-template-glm-5-3-jinja
-          configMap:
-            name: vllm-patch-chat-template-glm-5-3-jinja
-        - name: vllm-patch-deepseek-logits-processor-py
-          configMap:
-            name: vllm-patch-deepseek-logits-processor-py
-        - name: vllm-patch-dump-input-anonymization-patch
-          configMap:
-            name: vllm-patch-dump-input-anonymization-patch
-        - name: vllm-patch-eager-nccl-groups-patch
-          configMap:
-            name: vllm-patch-eager-nccl-groups-patch
-        - name: vllm-patch-flashkda-prefill-workspace-patch
-          configMap:
-            name: vllm-patch-flashkda-prefill-workspace-patch
-        - name: vllm-patch-generation-config-patch
-          configMap:
-            name: vllm-patch-generation-config-patch
-        - name: vllm-patch-generation-config-voxtral-json
-          configMap:
-            name: vllm-patch-generation-config-voxtral-json
-        - name: vllm-patch-glm47-prompt-closes-reasoning-patch
-          configMap:
-            name: vllm-patch-glm47-prompt-closes-reasoning-patch
-        - name: vllm-patch-glm-logits-processor-py
-          configMap:
-            name: vllm-patch-glm-logits-processor-py
-        - name: vllm-patch-language-penalty-py
-          configMap:
-            name: vllm-patch-language-penalty-py
-        - name: vllm-patch-nixl-agent-config-patch
-          configMap:
-            name: vllm-patch-nixl-agent-config-patch
-        - name: vllm-patch-nixl-lease-fence-patch
-          configMap:
-            name: vllm-patch-nixl-lease-fence-patch
-        - name: vllm-patch-no-tools-tool-call-ban-patch
-          configMap:
-            name: vllm-patch-no-tools-tool-call-ban-patch
-        - name: vllm-patch-preload-gpt-oss-120b-tokenizer-sh
-          configMap:
-            name: vllm-patch-preload-gpt-oss-120b-tokenizer-sh
-        - name: vllm-patch-repetition-detection-cap-patch
-          configMap:
-            name: vllm-patch-repetition-detection-cap-patch
-        - name: vllm-patch-restrict-vllm-network-py
-          configMap:
-            name: vllm-patch-restrict-vllm-network-py
-        - name: vllm-patch-sitecustomize-py
-          configMap:
-            name: vllm-patch-sitecustomize-py
-        - name: vllm-patch-skip-special-tokens-patch
-          configMap:
-            name: vllm-patch-skip-special-tokens-patch
-        - name: vllm-patch-sparse-indexer-empty-chunk-patch
-          configMap:
-            name: vllm-patch-sparse-indexer-empty-chunk-patch
-        - name: vllm-patch-structured-output-json-separators-patch
-          configMap:
-            name: vllm-patch-structured-output-json-separators-patch
-        - name: vllm-patch-torchcodec-patch
-          configMap:
-            name: vllm-patch-torchcodec-patch
-        - name: vllm-patch-transcriptions-stream-usage-patch
-          configMap:
-            name: vllm-patch-transcriptions-stream-usage-patch
-        - name: vllm-patch-validate-transfer-events-patch
-          configMap:
-            name: vllm-patch-validate-transfer-events-patch
-        - name: vllm-patch-voxtral-patch
-          configMap:
-            name: vllm-patch-voxtral-patch
-        - name: vllm-patch-privatemode-stat-logger-privatemode-stat-logger-py
-          configMap:
-            name: vllm-patch-privatemode-stat-logger-privatemode-stat-logger-py
-        - name: vllm-patch-privatemode-stat-logger-pyproject-toml
-          configMap:
-            name: vllm-patch-privatemode-stat-logger-pyproject-toml
+        - name: vllm-workspace-0
+          emptyDir:
+            medium: Memory
+        - name: vllm-tmp-0
+          emptyDir:
+            medium: Memory
         - name: inference-proxy-deepseek-ocr-2-0-identity
           secret:
             secretName: inference-proxy-deepseek-ocr-2-0-identity-secret
@@ -584,10 +363,10 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: workload-glm-5-3
-  namespace: continuum-13d78c
+  namespace: continuum-c26fa4
   labels:
     app: workload-glm-5-3
-    app.kubernetes.io/instance: '13d78c'
+    app.kubernetes.io/instance: 'c26fa4'
 spec:
   selector:
     matchLabels:
@@ -596,7 +375,7 @@ spec:
     metadata:
       labels:
         app: workload-glm-5-3
-        app.kubernetes.io/instance: '13d78c'
+        app.kubernetes.io/instance: 'c26fa4'
         privatemode.edgeless.systems/environment: 'production'
         privatemode.edgeless.systems/delete-when: coordinator-recovered
         privatemode.edgeless.systems/workload: ""
@@ -609,7 +388,7 @@ spec:
       runtimeClassName: contrast-cc-metal-qemu-tdx-gpu
       initContainers:
         - name: kernel-log
-          image: ghcr.io/edgelesssys/privatemode/kernel-log:v1.64.0@sha256:a4faea1a5098f04aca84b969396dbecbb133c1ff171ab7d144e787a809b3d634
+          image: ghcr.io/edgelesssys/privatemode/kernel-log:v1.65.0@sha256:d7df9c398df352cdda61b3ecb912ca4b0c6c735bcb3baf107db8d884a7b5dc36
           restartPolicy: Always
           securityContext:
             allowPrivilegeEscalation: false
@@ -628,7 +407,7 @@ spec:
               mountPath: /var/run/continuum
             - mountPath: /contrast
               name: contrast-secrets
-          image: ghcr.io/edgelesssys/privatemode/attestation-agent:v1.64.0@sha256:7a9bdea69f2311f859bc659dea1b2ce0b2b369723c585416ba5685ade6b0b882
+          image: ghcr.io/edgelesssys/privatemode/attestation-agent:v1.65.0@sha256:6ee138f585cf885870168d4b0be1b73259e7d4831029b8dca4c424919c2f4360
           env:
             - name: NVIDIA_VISIBLE_DEVICES
               value: "all"
@@ -645,7 +424,7 @@ spec:
               add:
                 - SYS_ADMIN
         - name: disk-mounter-glm-5-3-0
-          image: ghcr.io/edgelesssys/privatemode/disk-mounter:v1.64.0@sha256:f66f2ea5feb4a39ec4f8ec1e464e7d911ee2f67ef468603cb80fbcbf341ec931
+          image: ghcr.io/edgelesssys/privatemode/disk-mounter:v1.65.0@sha256:51d1049658d5d7020942d0721042edd0b570256593704922b826c60a5d0f82f9
           command:
             - /bin/sh
             - -ec
@@ -674,8 +453,9 @@ spec:
               devicePath: /dev/modelweights-glm-5.3-0
       containers:
         - name: workload-glm-5-3-0
-          image: docker.io/vllm/vllm-openai:v0.32.0-x86_64-zstd@sha256:9aa9a68bd05030a676652ebd41221263748acd055ff9f0f223d4b9e710d98b67
+          image: ghcr.io/edgelesssys/vllm:nix@sha256:27184770d30a49634336c7eab7428902e6b89e3f5896422eb3b4b838830b36ff
           securityContext:
+            readOnlyRootFilesystem: true
             runAsUser: 0
             runAsGroup: 0
             allowPrivilegeEscalation: false
@@ -719,16 +499,30 @@ spec:
               value: "8"
             - name: VLLM_ENGINE_READY_TIMEOUT_S
               value: "2400"
-            - name: VLLM_MEDIA_URL_ALLOW_REDIRECTS
-              value: "0"
-            - name: PYTHONPATH
-              value: /vllm-workspace
+            - name: VLLM_MEDIA_CONNECTOR
+              value: locked
+            - name: VLLM_ALLOWED_IMAGE_FORMATS
+              value: PNG,JPEG,WEBP,GIF,TIFF,BMP,JPEG2000,AVIF,PPM,TGA,PCX
+            - name: PRIVATEMODE_START_MARKER
+              value: "/var/run/workload-marker/glm-5-3-0"
+            - name: PRIVATEMODE_SHM_SIZE
+              value: "202G"
+            - name: PRIVATEMODE_RESTRICT_NETWORK
+              value: "1"
+            - name: PRIVATEMODE_UID
+              value: "10001"
             - name: VLLM_ANTHROPIC_USAGE_STREAM_INTERVAL
               value: "20"
             - name: PRIVATEMODE_STAT_LOGGER_URL
               value: 'http://127.0.0.1:8285/SubmitStatsEvents'
+            - name: VLLM_PLUGINS
+              value: "privatemode_media_connector,privatemode_stat_logger"
+            - name: PRIVATEMODE_WATERMARK_CONFIG
+              value: "{\"algorithm\":\"dual_key_gumbel\",\"alpha\":0,\"assistant_turn_prefix\":\"\\u003c|assistant|\\u003e\",\"delay_tokens\":32,\"tool_result_turn_prefix\":\"\\u003c|observation|\\u003e\",\"user_turn_prefix\":\"\\u003c|user|\\u003e\"}"
             - name: LANGUAGE_PENALTY_LOGIT_BIAS
               value: "-2.5"
+            - name: PRIVATEMODE_SITE_CUSTOMIZE
+              value: "1"
             - name: VLLM_FLASHINFER_WORKSPACE_BUFFER_SIZE
               value: "3221225472"
             - name: VLLM_KV_CACHE_LAYOUT
@@ -747,95 +541,33 @@ spec:
               value: "all"
           command:
             - /bin/bash
-            - -ec
+            - -c
             - |
-              # Resize the guest tmpfs before allocating any KV offload buffers.
-              mount -o remount,size=202G /dev/shm
-              # Publish a fresh token for the inference-proxy restart detection.
-              cat /proc/sys/kernel/random/uuid > '/var/run/workload-marker/glm-5-3-0.tmp'
-              mv '/var/run/workload-marker/glm-5-3-0.tmp' '/var/run/workload-marker/glm-5-3-0'
-              mkdir -p /vllm-workspace
-              echo "Installing language_penalty.py"
-              install -D -m 644 /untrusted-vllm-patch/vllm-patch-language-penalty-py/language_penalty.py /vllm-workspace/language_penalty.py
-              if [ $(sha256sum /vllm-workspace/language_penalty.py | cut -d ' ' -f 1) != '5a254f8d355e4b3dd785b5a3fc71be69c3123dcce1ae9734aff5a0bae3868271' ]; then echo language_penalty.py hash mismatch: $(sha256sum /vllm-workspace/language_penalty.py | cut -d ' ' -f 1); exit 1; fi
-              echo "Installing glm_logits_processor.py"
-              install -D -m 644 /untrusted-vllm-patch/vllm-patch-glm-logits-processor-py/glm_logits_processor.py /vllm-workspace/glm_logits_processor.py
-              if [ $(sha256sum /vllm-workspace/glm_logits_processor.py | cut -d ' ' -f 1) != '2660d9935e9df3a0bf27e90a1196678695331e68f99b5041b296fc5d0988a2fc' ]; then echo glm_logits_processor.py hash mismatch: $(sha256sum /vllm-workspace/glm_logits_processor.py | cut -d ' ' -f 1); exit 1; fi
-              echo "Installing privatemode-stat-logger/privatemode_stat_logger.py"
-              install -D -m 644 /untrusted-vllm-patch/vllm-patch-privatemode-stat-logger-privatemode-stat-logger-py/privatemode_stat_logger.py /vllm-workspace/privatemode-stat-logger/privatemode_stat_logger.py
-              if [ $(sha256sum /vllm-workspace/privatemode-stat-logger/privatemode_stat_logger.py | cut -d ' ' -f 1) != '223a2337d47cf0e86d3e7ad55bbc9ce3cd5e41d10f611814373fe54d397bddc6' ]; then echo privatemode-stat-logger/privatemode_stat_logger.py hash mismatch: $(sha256sum /vllm-workspace/privatemode-stat-logger/privatemode_stat_logger.py | cut -d ' ' -f 1); exit 1; fi
-              echo "Installing privatemode-stat-logger/pyproject.toml"
-              install -D -m 644 /untrusted-vllm-patch/vllm-patch-privatemode-stat-logger-pyproject-toml/pyproject.toml /vllm-workspace/privatemode-stat-logger/pyproject.toml
-              if [ $(sha256sum /vllm-workspace/privatemode-stat-logger/pyproject.toml | cut -d ' ' -f 1) != '4c1a7b6fbfd6801445b3f9d3cc09953cd9af518ec997a319796a84e7278b6a21' ]; then echo privatemode-stat-logger/pyproject.toml hash mismatch: $(sha256sum /vllm-workspace/privatemode-stat-logger/pyproject.toml | cut -d ' ' -f 1); exit 1; fi
-              echo "Installing restrict-vllm-network.py"
-              install -D -m 644 /untrusted-vllm-patch/vllm-patch-restrict-vllm-network-py/restrict-vllm-network.py /vllm-workspace/restrict-vllm-network.py
-              if [ $(sha256sum /vllm-workspace/restrict-vllm-network.py | cut -d ' ' -f 1) != '266a0927ea919db3d1ae35e221cef2ee0701d051f2bbebb3be08fd385a7864a2' ]; then echo restrict-vllm-network.py hash mismatch: $(sha256sum /vllm-workspace/restrict-vllm-network.py | cut -d ' ' -f 1); exit 1; fi
-              echo "Installing sitecustomize.py"
-              install -D -m 644 /untrusted-vllm-patch/vllm-patch-sitecustomize-py/sitecustomize.py /vllm-workspace/sitecustomize.py
-              if [ $(sha256sum /vllm-workspace/sitecustomize.py | cut -d ' ' -f 1) != 'f215015407e39580e2b8f709981034c4586c4c421caaefa76b72f076a998a62d' ]; then echo sitecustomize.py hash mismatch: $(sha256sum /vllm-workspace/sitecustomize.py | cut -d ' ' -f 1); exit 1; fi
-              echo "Installing chat_template_glm-5.3.jinja"
-              install -D -m 644 /untrusted-vllm-patch/vllm-patch-chat-template-glm-5-3-jinja/chat_template_glm-5.3.jinja /vllm-workspace/chat_template_glm-5.3.jinja
-              if [ $(sha256sum /vllm-workspace/chat_template_glm-5.3.jinja | cut -d ' ' -f 1) != '4bd60b021615f2d8bc26437bcf7e6f927871a9996cfcb4027b67e2a53a61e6c4' ]; then echo chat_template_glm-5.3.jinja hash mismatch: $(sha256sum /vllm-workspace/chat_template_glm-5.3.jinja | cut -d ' ' -f 1); exit 1; fi
-              echo "Installing repetition_detection_cap.patch"
-              install -D -m 644 /untrusted-vllm-patch/vllm-patch-repetition-detection-cap-patch/repetition_detection_cap.patch /vllm-workspace/repetition_detection_cap.patch
-              if [ $(sha256sum /vllm-workspace/repetition_detection_cap.patch | cut -d ' ' -f 1) != 'ee8df3f07bc6da6ea1c178f8c85aea9723b807eeb826886a7db0519953345ea4' ]; then echo repetition_detection_cap.patch hash mismatch: $(sha256sum /vllm-workspace/repetition_detection_cap.patch | cut -d ' ' -f 1); exit 1; fi
-              patch --batch --fuzz=0 -p1 -d /usr/local/lib/python3.12/dist-packages < /vllm-workspace/repetition_detection_cap.patch
-              echo "Installing anthropic_usage_stream.patch"
-              install -D -m 644 /untrusted-vllm-patch/vllm-patch-anthropic-usage-stream-patch/anthropic_usage_stream.patch /vllm-workspace/anthropic_usage_stream.patch
-              if [ $(sha256sum /vllm-workspace/anthropic_usage_stream.patch | cut -d ' ' -f 1) != '06105898fa8effe733857487d957de8098617d76e1ab3cc4b19fec86170cdfe6' ]; then echo anthropic_usage_stream.patch hash mismatch: $(sha256sum /vllm-workspace/anthropic_usage_stream.patch | cut -d ' ' -f 1); exit 1; fi
-              patch --batch --fuzz=0 -p1 -d /usr/local/lib/python3.12/dist-packages < /vllm-workspace/anthropic_usage_stream.patch
-              echo "Installing dump_input_anonymization.patch"
-              install -D -m 644 /untrusted-vllm-patch/vllm-patch-dump-input-anonymization-patch/dump_input_anonymization.patch /vllm-workspace/dump_input_anonymization.patch
-              if [ $(sha256sum /vllm-workspace/dump_input_anonymization.patch | cut -d ' ' -f 1) != '0570de23f063309ba7a7cab12dfb18d42c7d5876c16b77d46d9fd20bd9a41c0d' ]; then echo dump_input_anonymization.patch hash mismatch: $(sha256sum /vllm-workspace/dump_input_anonymization.patch | cut -d ' ' -f 1); exit 1; fi
-              patch --batch --fuzz=0 -p1 -d /usr/local/lib/python3.12/dist-packages < /vllm-workspace/dump_input_anonymization.patch
-              echo "Installing transcriptions_stream_usage.patch"
-              install -D -m 644 /untrusted-vllm-patch/vllm-patch-transcriptions-stream-usage-patch/transcriptions_stream_usage.patch /vllm-workspace/transcriptions_stream_usage.patch
-              if [ $(sha256sum /vllm-workspace/transcriptions_stream_usage.patch | cut -d ' ' -f 1) != '2c146fd3c9ee1636ab2fe650f941f6cbf987e258e34d73d2e8be094929a56009' ]; then echo transcriptions_stream_usage.patch hash mismatch: $(sha256sum /vllm-workspace/transcriptions_stream_usage.patch | cut -d ' ' -f 1); exit 1; fi
-              patch --batch --fuzz=0 -p1 -d /usr/local/lib/python3.12/dist-packages < /vllm-workspace/transcriptions_stream_usage.patch
-              echo "Installing no_tools_tool_call_ban.patch"
-              install -D -m 644 /untrusted-vllm-patch/vllm-patch-no-tools-tool-call-ban-patch/no_tools_tool_call_ban.patch /vllm-workspace/no_tools_tool_call_ban.patch
-              if [ $(sha256sum /vllm-workspace/no_tools_tool_call_ban.patch | cut -d ' ' -f 1) != 'f992ba02b101d90cea1abe8d3b5cc04e9e4b07189767266f8f6b6f6a944ad4b8' ]; then echo no_tools_tool_call_ban.patch hash mismatch: $(sha256sum /vllm-workspace/no_tools_tool_call_ban.patch | cut -d ' ' -f 1); exit 1; fi
-              patch --batch --fuzz=0 -p1 -d /usr/local/lib/python3.12/dist-packages < /vllm-workspace/no_tools_tool_call_ban.patch
-              echo "Installing glm47_prompt_closes_reasoning.patch"
-              install -D -m 644 /untrusted-vllm-patch/vllm-patch-glm47-prompt-closes-reasoning-patch/glm47_prompt_closes_reasoning.patch /vllm-workspace/glm47_prompt_closes_reasoning.patch
-              if [ $(sha256sum /vllm-workspace/glm47_prompt_closes_reasoning.patch | cut -d ' ' -f 1) != '9be7e416c0f5cd09a85604db6a378bbb1eade98c9472be1f7ff87a7007c04ab3' ]; then echo glm47_prompt_closes_reasoning.patch hash mismatch: $(sha256sum /vllm-workspace/glm47_prompt_closes_reasoning.patch | cut -d ' ' -f 1); exit 1; fi
-              patch --batch --fuzz=0 -p1 -d /usr/local/lib/python3.12/dist-packages < /vllm-workspace/glm47_prompt_closes_reasoning.patch
-              echo "Installing structured_output_json_separators.patch"
-              install -D -m 644 /untrusted-vllm-patch/vllm-patch-structured-output-json-separators-patch/structured_output_json_separators.patch /vllm-workspace/structured_output_json_separators.patch
-              if [ $(sha256sum /vllm-workspace/structured_output_json_separators.patch | cut -d ' ' -f 1) != '0e8df3f8576e48c27eca382961cafeeff656cc65a2cf38fe44ca40546beda79a' ]; then echo structured_output_json_separators.patch hash mismatch: $(sha256sum /vllm-workspace/structured_output_json_separators.patch | cut -d ' ' -f 1); exit 1; fi
-              patch --batch --fuzz=0 -p1 -d /usr/local/lib/python3.12/dist-packages < /vllm-workspace/structured_output_json_separators.patch
-              echo "Installing validate_transfer_events.patch"
-              install -D -m 644 /untrusted-vllm-patch/vllm-patch-validate-transfer-events-patch/validate_transfer_events.patch /vllm-workspace/validate_transfer_events.patch
-              if [ $(sha256sum /vllm-workspace/validate_transfer_events.patch | cut -d ' ' -f 1) != 'e04b257e8f18fe2e6646211e4a63f64871a91c633c5f3ba8a523f87dfb51647a' ]; then echo validate_transfer_events.patch hash mismatch: $(sha256sum /vllm-workspace/validate_transfer_events.patch | cut -d ' ' -f 1); exit 1; fi
-              patch --batch --fuzz=0 -p1 -d /usr/local/lib/python3.12/dist-packages < /vllm-workspace/validate_transfer_events.patch
-              echo "Installing eager_nccl_groups.patch"
-              install -D -m 644 /untrusted-vllm-patch/vllm-patch-eager-nccl-groups-patch/eager_nccl_groups.patch /vllm-workspace/eager_nccl_groups.patch
-              if [ $(sha256sum /vllm-workspace/eager_nccl_groups.patch | cut -d ' ' -f 1) != 'e4e2a9a62548d3dbbb13986eeae4769e9abd3af159c1c2f7f1da4e49576a5444' ]; then echo eager_nccl_groups.patch hash mismatch: $(sha256sum /vllm-workspace/eager_nccl_groups.patch | cut -d ' ' -f 1); exit 1; fi
-              patch --batch --fuzz=0 -p1 -d /usr/local/lib/python3.12/dist-packages < /vllm-workspace/eager_nccl_groups.patch
-              echo "Installing cc_disable_uva.patch"
-              install -D -m 644 /untrusted-vllm-patch/vllm-patch-cc-disable-uva-patch/cc_disable_uva.patch /vllm-workspace/cc_disable_uva.patch
-              if [ $(sha256sum /vllm-workspace/cc_disable_uva.patch | cut -d ' ' -f 1) != 'c66c308dd302e9fa73ac50f1d58d8151853a2a8065ff54048d6185a14db5ff9e' ]; then echo cc_disable_uva.patch hash mismatch: $(sha256sum /vllm-workspace/cc_disable_uva.patch | cut -d ' ' -f 1); exit 1; fi
-              patch --batch --fuzz=0 -p1 -d /usr/local/lib/python3.12/dist-packages < /vllm-workspace/cc_disable_uva.patch
-              echo "Installing cc_staged_copies.patch"
-              install -D -m 644 /untrusted-vllm-patch/vllm-patch-cc-staged-copies-patch/cc_staged_copies.patch /vllm-workspace/cc_staged_copies.patch
-              if [ $(sha256sum /vllm-workspace/cc_staged_copies.patch | cut -d ' ' -f 1) != '8ba1a345f3de490172a33a7ce6c64f40bacdbe20e2b50e33ffd1e83248efae35' ]; then echo cc_staged_copies.patch hash mismatch: $(sha256sum /vllm-workspace/cc_staged_copies.patch | cut -d ' ' -f 1); exit 1; fi
-              patch --batch --fuzz=0 -p1 -d /usr/local/lib/python3.12/dist-packages < /vllm-workspace/cc_staged_copies.patch
-              # --no-build-isolation builds without a venv using setuptools.
-              # --offline verifies the declared dependencies are present without using network.
-              uv pip install --system --no-build-isolation --offline /vllm-workspace/privatemode-stat-logger
-              # Each model gets a separate UID for independent bootstrap and restarts.
-              vllm_uid=10001
-              python3 -I -S /vllm-workspace/restrict-vllm-network.py "$vllm_uid"
-              exec env HOME=/vllm-workspace setpriv --reuid="$vllm_uid" --regid="$vllm_uid" --clear-groups \
-                --bounding-set=-all --inh-caps=-all --ambient-caps=-all --no-new-privs \
-                vllm serve "$@"
-            - _
+              # The key comes from a file: an env var from a Secret would put the key into the Contrast policy,
+              # which is readable by anyone allowed to get pods. The error message omits the file's content.
+              watermark_config=$(python3 -I -S -c '
+              import json, os, sys
+              config = json.loads(os.environ["PRIVATEMODE_WATERMARK_CONFIG"])
+              try:
+                  with open("/var/run/secrets/watermark/key") as f:
+                      key = f.read().strip()
+                  if not (key.isascii() and key.isdigit() and len(key) <= 20 and int(key) < 2**64):
+                      raise ValueError
+              except Exception:
+                  sys.exit("watermark: /var/run/secrets/watermark/key must hold an unsigned 64-bit integer")
+              config["key"] = int(key)
+              print(json.dumps(config))
+              ') || exit 1
+              # After the model path: --served-model-name takes several values and stays last.
+              set -- "$1" "$2" --watermark-config "$watermark_config" "${@:3}"
+              exec /usr/share/vllm/entrypoint.sh "$@"
+            - entrypoint
           args:
+            - serve
             - '/mnt/modelweights-glm-5.3-0'
             - '--host=127.0.0.1'
             - '--port=8000'
             - '--enable-prompt-tokens-details'
-            - '--allowed-media-domains=/'
             - '--mm-hasher-algorithm=sha256'
             - '--tensor-parallel-size=4'
             - '--gpu-memory-utilization=0.1'
@@ -845,7 +577,7 @@ spec:
             - '--max-num-seqs=500'
             - '--max-num-batched-tokens=8192'
             - '--max-model-len=1048576'
-            - '--chat-template=/vllm-workspace/chat_template_glm-5.3.jinja'
+            - '--chat-template=/usr/share/vllm/assets/chat_template_glm-5.3.jinja'
             - '--enable-auto-tool-choice'
             - '--tool-call-parser'
             - 'glm47'
@@ -886,98 +618,12 @@ spec:
               mountPropagation: HostToContainer
             - name: workload-start-marker
               mountPath: '/var/run/workload-marker'
-            - name: vllm-pylock
-              mountPath: /untrusted-pylock
-              readOnly: true
-            - name: vllm-patch-anthropic-usage-stream-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-anthropic-usage-stream-patch
-              readOnly: true
-            - name: vllm-patch-cc-disable-uva-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-cc-disable-uva-patch
-              readOnly: true
-            - name: vllm-patch-cc-staged-copies-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-cc-staged-copies-patch
-              readOnly: true
-            - name: vllm-patch-chat-template-glm-5-3-flash-jinja
-              mountPath: /untrusted-vllm-patch/vllm-patch-chat-template-glm-5-3-flash-jinja
-              readOnly: true
-            - name: vllm-patch-chat-template-glm-5-3-jinja
-              mountPath: /untrusted-vllm-patch/vllm-patch-chat-template-glm-5-3-jinja
-              readOnly: true
-            - name: vllm-patch-deepseek-logits-processor-py
-              mountPath: /untrusted-vllm-patch/vllm-patch-deepseek-logits-processor-py
-              readOnly: true
-            - name: vllm-patch-dump-input-anonymization-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-dump-input-anonymization-patch
-              readOnly: true
-            - name: vllm-patch-eager-nccl-groups-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-eager-nccl-groups-patch
-              readOnly: true
-            - name: vllm-patch-flashkda-prefill-workspace-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-flashkda-prefill-workspace-patch
-              readOnly: true
-            - name: vllm-patch-generation-config-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-generation-config-patch
-              readOnly: true
-            - name: vllm-patch-generation-config-voxtral-json
-              mountPath: /untrusted-vllm-patch/vllm-patch-generation-config-voxtral-json
-              readOnly: true
-            - name: vllm-patch-glm47-prompt-closes-reasoning-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-glm47-prompt-closes-reasoning-patch
-              readOnly: true
-            - name: vllm-patch-glm-logits-processor-py
-              mountPath: /untrusted-vllm-patch/vllm-patch-glm-logits-processor-py
-              readOnly: true
-            - name: vllm-patch-language-penalty-py
-              mountPath: /untrusted-vllm-patch/vllm-patch-language-penalty-py
-              readOnly: true
-            - name: vllm-patch-nixl-agent-config-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-nixl-agent-config-patch
-              readOnly: true
-            - name: vllm-patch-nixl-lease-fence-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-nixl-lease-fence-patch
-              readOnly: true
-            - name: vllm-patch-no-tools-tool-call-ban-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-no-tools-tool-call-ban-patch
-              readOnly: true
-            - name: vllm-patch-preload-gpt-oss-120b-tokenizer-sh
-              mountPath: /untrusted-vllm-patch/vllm-patch-preload-gpt-oss-120b-tokenizer-sh
-              readOnly: true
-            - name: vllm-patch-repetition-detection-cap-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-repetition-detection-cap-patch
-              readOnly: true
-            - name: vllm-patch-restrict-vllm-network-py
-              mountPath: /untrusted-vllm-patch/vllm-patch-restrict-vllm-network-py
-              readOnly: true
-            - name: vllm-patch-sitecustomize-py
-              mountPath: /untrusted-vllm-patch/vllm-patch-sitecustomize-py
-              readOnly: true
-            - name: vllm-patch-skip-special-tokens-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-skip-special-tokens-patch
-              readOnly: true
-            - name: vllm-patch-sparse-indexer-empty-chunk-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-sparse-indexer-empty-chunk-patch
-              readOnly: true
-            - name: vllm-patch-structured-output-json-separators-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-structured-output-json-separators-patch
-              readOnly: true
-            - name: vllm-patch-torchcodec-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-torchcodec-patch
-              readOnly: true
-            - name: vllm-patch-transcriptions-stream-usage-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-transcriptions-stream-usage-patch
-              readOnly: true
-            - name: vllm-patch-validate-transfer-events-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-validate-transfer-events-patch
-              readOnly: true
-            - name: vllm-patch-voxtral-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-voxtral-patch
-              readOnly: true
-            - name: vllm-patch-privatemode-stat-logger-privatemode-stat-logger-py
-              mountPath: /untrusted-vllm-patch/vllm-patch-privatemode-stat-logger-privatemode-stat-logger-py
-              readOnly: true
-            - name: vllm-patch-privatemode-stat-logger-pyproject-toml
-              mountPath: /untrusted-vllm-patch/vllm-patch-privatemode-stat-logger-pyproject-toml
+            - name: vllm-workspace-0
+              mountPath: /vllm-workspace
+            - name: vllm-tmp-0
+              mountPath: /tmp
+            - name: watermark-key
+              mountPath: /var/run/secrets/watermark
               readOnly: true
           resources:
             requests:
@@ -988,7 +634,7 @@ spec:
               memory: 320Gi
               "nvidia.com/GB100_B200": 4
         - name: inference-proxy-glm-5-3-0
-          image: ghcr.io/edgelesssys/privatemode/inference-proxy:v1.64.0@sha256:c806a33f7d340ffa9db53ba73ecca40c1d582b0d7e14474631903b1d83fdd07d
+          image: ghcr.io/edgelesssys/privatemode/inference-proxy:v1.65.0@sha256:95386432ffd2bce919459738beb6da6d13b7223f1a8e41b748ce60cf7d1fc66d
           ports:
             - containerPort: 8085
             - containerPort: 8185
@@ -1004,7 +650,7 @@ spec:
             - '--workload-reachability-url=http://127.0.0.1:8000/v1/models'
             - '--workload-start-marker=/var/run/workload-marker/glm-5-3-0'
             - '--workload-metrics=http://127.0.0.1:8000/metrics'
-            - '--secret-svc-address=secret-service-internal.continuum-13d78c.svc.cluster.local'
+            - '--secret-svc-address=secret-service-internal.continuum-c26fa4.svc.cluster.local'
             - '--etcd-member-cert=/contrast/tls-config/certChain.pem'
             - '--etcd-member-key=/contrast/tls-config/key.pem'
             - '--etcd-ca=/contrast/tls-config/mesh-ca.pem'
@@ -1012,7 +658,8 @@ spec:
             - '--identity-key-path=/var/run/secrets/identity/tls.key'
             - '--identity-ca-path=/var/run/secrets/identity/ca.crt'
             - '--workload-tasks=generate,tool_calling'
-            - '--usage-collector-endpoint=usage-collector.continuum-13d78c.svc.cluster.local:3000'
+            - '--enforce-watermarking'
+            - '--usage-collector-endpoint=usage-collector.continuum-c26fa4.svc.cluster.local:3000'
             - '--otlp-traces-endpoint=continuum-infra-monitoring-alloy.continuum-infra.svc.cluster.local:4317'
             - '--trace-listen-port=4317'
           readinessProbe:
@@ -1069,99 +716,18 @@ spec:
         - emptyDir:
             medium: Memory
           name: workload-start-marker
-        - name: vllm-pylock
-          configMap:
-            name: vllm-pylock
-        - name: vllm-patch-anthropic-usage-stream-patch
-          configMap:
-            name: vllm-patch-anthropic-usage-stream-patch
-        - name: vllm-patch-cc-disable-uva-patch
-          configMap:
-            name: vllm-patch-cc-disable-uva-patch
-        - name: vllm-patch-cc-staged-copies-patch
-          configMap:
-            name: vllm-patch-cc-staged-copies-patch
-        - name: vllm-patch-chat-template-glm-5-3-flash-jinja
-          configMap:
-            name: vllm-patch-chat-template-glm-5-3-flash-jinja
-        - name: vllm-patch-chat-template-glm-5-3-jinja
-          configMap:
-            name: vllm-patch-chat-template-glm-5-3-jinja
-        - name: vllm-patch-deepseek-logits-processor-py
-          configMap:
-            name: vllm-patch-deepseek-logits-processor-py
-        - name: vllm-patch-dump-input-anonymization-patch
-          configMap:
-            name: vllm-patch-dump-input-anonymization-patch
-        - name: vllm-patch-eager-nccl-groups-patch
-          configMap:
-            name: vllm-patch-eager-nccl-groups-patch
-        - name: vllm-patch-flashkda-prefill-workspace-patch
-          configMap:
-            name: vllm-patch-flashkda-prefill-workspace-patch
-        - name: vllm-patch-generation-config-patch
-          configMap:
-            name: vllm-patch-generation-config-patch
-        - name: vllm-patch-generation-config-voxtral-json
-          configMap:
-            name: vllm-patch-generation-config-voxtral-json
-        - name: vllm-patch-glm47-prompt-closes-reasoning-patch
-          configMap:
-            name: vllm-patch-glm47-prompt-closes-reasoning-patch
-        - name: vllm-patch-glm-logits-processor-py
-          configMap:
-            name: vllm-patch-glm-logits-processor-py
-        - name: vllm-patch-language-penalty-py
-          configMap:
-            name: vllm-patch-language-penalty-py
-        - name: vllm-patch-nixl-agent-config-patch
-          configMap:
-            name: vllm-patch-nixl-agent-config-patch
-        - name: vllm-patch-nixl-lease-fence-patch
-          configMap:
-            name: vllm-patch-nixl-lease-fence-patch
-        - name: vllm-patch-no-tools-tool-call-ban-patch
-          configMap:
-            name: vllm-patch-no-tools-tool-call-ban-patch
-        - name: vllm-patch-preload-gpt-oss-120b-tokenizer-sh
-          configMap:
-            name: vllm-patch-preload-gpt-oss-120b-tokenizer-sh
-        - name: vllm-patch-repetition-detection-cap-patch
-          configMap:
-            name: vllm-patch-repetition-detection-cap-patch
-        - name: vllm-patch-restrict-vllm-network-py
-          configMap:
-            name: vllm-patch-restrict-vllm-network-py
-        - name: vllm-patch-sitecustomize-py
-          configMap:
-            name: vllm-patch-sitecustomize-py
-        - name: vllm-patch-skip-special-tokens-patch
-          configMap:
-            name: vllm-patch-skip-special-tokens-patch
-        - name: vllm-patch-sparse-indexer-empty-chunk-patch
-          configMap:
-            name: vllm-patch-sparse-indexer-empty-chunk-patch
-        - name: vllm-patch-structured-output-json-separators-patch
-          configMap:
-            name: vllm-patch-structured-output-json-separators-patch
-        - name: vllm-patch-torchcodec-patch
-          configMap:
-            name: vllm-patch-torchcodec-patch
-        - name: vllm-patch-transcriptions-stream-usage-patch
-          configMap:
-            name: vllm-patch-transcriptions-stream-usage-patch
-        - name: vllm-patch-validate-transfer-events-patch
-          configMap:
-            name: vllm-patch-validate-transfer-events-patch
-        - name: vllm-patch-voxtral-patch
-          configMap:
-            name: vllm-patch-voxtral-patch
-        - name: vllm-patch-privatemode-stat-logger-privatemode-stat-logger-py
-          configMap:
-            name: vllm-patch-privatemode-stat-logger-privatemode-stat-logger-py
-        - name: vllm-patch-privatemode-stat-logger-pyproject-toml
-          configMap:
-            name: vllm-patch-privatemode-stat-logger-pyproject-toml
+        - name: vllm-workspace-0
+          emptyDir:
+            medium: Memory
+        - name: vllm-tmp-0
+          emptyDir:
+            medium: Memory
+        - name: watermark-key
+          secret:
+            secretName: watermark-key
+            items:
+              - key: key
+                path: key
         - name: inference-proxy-glm-5-3-0-identity
           secret:
             secretName: inference-proxy-glm-5-3-0-identity-secret
@@ -1173,10 +739,10 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: workload-glm-5-3-flash
-  namespace: continuum-13d78c
+  namespace: continuum-c26fa4
   labels:
     app: workload-glm-5-3-flash
-    app.kubernetes.io/instance: '13d78c'
+    app.kubernetes.io/instance: 'c26fa4'
 spec:
   selector:
     matchLabels:
@@ -1185,7 +751,7 @@ spec:
     metadata:
       labels:
         app: workload-glm-5-3-flash
-        app.kubernetes.io/instance: '13d78c'
+        app.kubernetes.io/instance: 'c26fa4'
         privatemode.edgeless.systems/environment: 'production'
         privatemode.edgeless.systems/delete-when: coordinator-recovered
         privatemode.edgeless.systems/workload: ""
@@ -1198,7 +764,7 @@ spec:
       runtimeClassName: contrast-cc-metal-qemu-tdx-gpu
       initContainers:
         - name: kernel-log
-          image: ghcr.io/edgelesssys/privatemode/kernel-log:v1.64.0@sha256:a4faea1a5098f04aca84b969396dbecbb133c1ff171ab7d144e787a809b3d634
+          image: ghcr.io/edgelesssys/privatemode/kernel-log:v1.65.0@sha256:d7df9c398df352cdda61b3ecb912ca4b0c6c735bcb3baf107db8d884a7b5dc36
           restartPolicy: Always
           securityContext:
             allowPrivilegeEscalation: false
@@ -1217,7 +783,7 @@ spec:
               mountPath: /var/run/continuum
             - mountPath: /contrast
               name: contrast-secrets
-          image: ghcr.io/edgelesssys/privatemode/attestation-agent:v1.64.0@sha256:7a9bdea69f2311f859bc659dea1b2ce0b2b369723c585416ba5685ade6b0b882
+          image: ghcr.io/edgelesssys/privatemode/attestation-agent:v1.65.0@sha256:6ee138f585cf885870168d4b0be1b73259e7d4831029b8dca4c424919c2f4360
           env:
             - name: NVIDIA_VISIBLE_DEVICES
               value: "all"
@@ -1234,7 +800,7 @@ spec:
               add:
                 - SYS_ADMIN
         - name: disk-mounter-glm-5-3-flash-0
-          image: ghcr.io/edgelesssys/privatemode/disk-mounter:v1.64.0@sha256:f66f2ea5feb4a39ec4f8ec1e464e7d911ee2f67ef468603cb80fbcbf341ec931
+          image: ghcr.io/edgelesssys/privatemode/disk-mounter:v1.65.0@sha256:51d1049658d5d7020942d0721042edd0b570256593704922b826c60a5d0f82f9
           command:
             - /bin/sh
             - -ec
@@ -1263,8 +829,9 @@ spec:
               devicePath: /dev/modelweights-glm-5.3-flash-0
       containers:
         - name: workload-glm-5-3-flash-0
-          image: docker.io/vllm/vllm-openai:v0.32.0-x86_64-zstd@sha256:9aa9a68bd05030a676652ebd41221263748acd055ff9f0f223d4b9e710d98b67
+          image: ghcr.io/edgelesssys/vllm:nix@sha256:27184770d30a49634336c7eab7428902e6b89e3f5896422eb3b4b838830b36ff
           securityContext:
+            readOnlyRootFilesystem: true
             runAsUser: 0
             runAsGroup: 0
             allowPrivilegeEscalation: false
@@ -1308,16 +875,30 @@ spec:
               value: "8"
             - name: VLLM_ENGINE_READY_TIMEOUT_S
               value: "2400"
-            - name: VLLM_MEDIA_URL_ALLOW_REDIRECTS
-              value: "0"
-            - name: PYTHONPATH
-              value: /vllm-workspace
+            - name: VLLM_MEDIA_CONNECTOR
+              value: locked
+            - name: VLLM_ALLOWED_IMAGE_FORMATS
+              value: PNG,JPEG,WEBP,GIF,TIFF,BMP,JPEG2000,AVIF,PPM,TGA,PCX
+            - name: PRIVATEMODE_START_MARKER
+              value: "/var/run/workload-marker/glm-5-3-flash-0"
+            - name: PRIVATEMODE_SHM_SIZE
+              value: "202G"
+            - name: PRIVATEMODE_RESTRICT_NETWORK
+              value: "1"
+            - name: PRIVATEMODE_UID
+              value: "10001"
             - name: VLLM_ANTHROPIC_USAGE_STREAM_INTERVAL
               value: "20"
             - name: PRIVATEMODE_STAT_LOGGER_URL
               value: 'http://127.0.0.1:8285/SubmitStatsEvents'
+            - name: VLLM_PLUGINS
+              value: "privatemode_media_connector,privatemode_stat_logger"
+            - name: PRIVATEMODE_WATERMARK_CONFIG
+              value: "{\"algorithm\":\"dual_key_gumbel\",\"alpha\":0,\"assistant_turn_prefix\":\"\\u003c|assistant|\\u003e\",\"delay_tokens\":32,\"tool_result_turn_prefix\":\"\\u003c|observation|\\u003e\",\"user_turn_prefix\":\"\\u003c|user|\\u003e\"}"
             - name: LANGUAGE_PENALTY_LOGIT_BIAS
               value: "-2.5"
+            - name: PRIVATEMODE_SITE_CUSTOMIZE
+              value: "1"
             - name: VLLM_KV_CACHE_LAYOUT
               value: "BLHNC"
             - name: VLLM_MEM_POLL_SECONDS
@@ -1332,107 +913,33 @@ spec:
               value: "all"
           command:
             - /bin/bash
-            - -ec
+            - -c
             - |
-              # Resize the guest tmpfs before allocating any KV offload buffers.
-              mount -o remount,size=202G /dev/shm
-              # Publish a fresh token for the inference-proxy restart detection.
-              cat /proc/sys/kernel/random/uuid > '/var/run/workload-marker/glm-5-3-flash-0.tmp'
-              mv '/var/run/workload-marker/glm-5-3-flash-0.tmp' '/var/run/workload-marker/glm-5-3-flash-0'
-              mkdir -p /vllm-workspace
-              echo "Installing language_penalty.py"
-              install -D -m 644 /untrusted-vllm-patch/vllm-patch-language-penalty-py/language_penalty.py /vllm-workspace/language_penalty.py
-              if [ $(sha256sum /vllm-workspace/language_penalty.py | cut -d ' ' -f 1) != '5a254f8d355e4b3dd785b5a3fc71be69c3123dcce1ae9734aff5a0bae3868271' ]; then echo language_penalty.py hash mismatch: $(sha256sum /vllm-workspace/language_penalty.py | cut -d ' ' -f 1); exit 1; fi
-              echo "Installing glm_logits_processor.py"
-              install -D -m 644 /untrusted-vllm-patch/vllm-patch-glm-logits-processor-py/glm_logits_processor.py /vllm-workspace/glm_logits_processor.py
-              if [ $(sha256sum /vllm-workspace/glm_logits_processor.py | cut -d ' ' -f 1) != '2660d9935e9df3a0bf27e90a1196678695331e68f99b5041b296fc5d0988a2fc' ]; then echo glm_logits_processor.py hash mismatch: $(sha256sum /vllm-workspace/glm_logits_processor.py | cut -d ' ' -f 1); exit 1; fi
-              echo "Installing privatemode-stat-logger/privatemode_stat_logger.py"
-              install -D -m 644 /untrusted-vllm-patch/vllm-patch-privatemode-stat-logger-privatemode-stat-logger-py/privatemode_stat_logger.py /vllm-workspace/privatemode-stat-logger/privatemode_stat_logger.py
-              if [ $(sha256sum /vllm-workspace/privatemode-stat-logger/privatemode_stat_logger.py | cut -d ' ' -f 1) != '223a2337d47cf0e86d3e7ad55bbc9ce3cd5e41d10f611814373fe54d397bddc6' ]; then echo privatemode-stat-logger/privatemode_stat_logger.py hash mismatch: $(sha256sum /vllm-workspace/privatemode-stat-logger/privatemode_stat_logger.py | cut -d ' ' -f 1); exit 1; fi
-              echo "Installing privatemode-stat-logger/pyproject.toml"
-              install -D -m 644 /untrusted-vllm-patch/vllm-patch-privatemode-stat-logger-pyproject-toml/pyproject.toml /vllm-workspace/privatemode-stat-logger/pyproject.toml
-              if [ $(sha256sum /vllm-workspace/privatemode-stat-logger/pyproject.toml | cut -d ' ' -f 1) != '4c1a7b6fbfd6801445b3f9d3cc09953cd9af518ec997a319796a84e7278b6a21' ]; then echo privatemode-stat-logger/pyproject.toml hash mismatch: $(sha256sum /vllm-workspace/privatemode-stat-logger/pyproject.toml | cut -d ' ' -f 1); exit 1; fi
-              echo "Installing restrict-vllm-network.py"
-              install -D -m 644 /untrusted-vllm-patch/vllm-patch-restrict-vllm-network-py/restrict-vllm-network.py /vllm-workspace/restrict-vllm-network.py
-              if [ $(sha256sum /vllm-workspace/restrict-vllm-network.py | cut -d ' ' -f 1) != '266a0927ea919db3d1ae35e221cef2ee0701d051f2bbebb3be08fd385a7864a2' ]; then echo restrict-vllm-network.py hash mismatch: $(sha256sum /vllm-workspace/restrict-vllm-network.py | cut -d ' ' -f 1); exit 1; fi
-              echo "Installing sitecustomize.py"
-              install -D -m 644 /untrusted-vllm-patch/vllm-patch-sitecustomize-py/sitecustomize.py /vllm-workspace/sitecustomize.py
-              if [ $(sha256sum /vllm-workspace/sitecustomize.py | cut -d ' ' -f 1) != 'f215015407e39580e2b8f709981034c4586c4c421caaefa76b72f076a998a62d' ]; then echo sitecustomize.py hash mismatch: $(sha256sum /vllm-workspace/sitecustomize.py | cut -d ' ' -f 1); exit 1; fi
-              echo "Installing chat_template_glm-5.3-flash.jinja"
-              install -D -m 644 /untrusted-vllm-patch/vllm-patch-chat-template-glm-5-3-flash-jinja/chat_template_glm-5.3-flash.jinja /vllm-workspace/chat_template_glm-5.3-flash.jinja
-              if [ $(sha256sum /vllm-workspace/chat_template_glm-5.3-flash.jinja | cut -d ' ' -f 1) != 'b9d96a1b857adff6c9073a4cb8fe2cbd9c6557429f57c15976efbc6405529050' ]; then echo chat_template_glm-5.3-flash.jinja hash mismatch: $(sha256sum /vllm-workspace/chat_template_glm-5.3-flash.jinja | cut -d ' ' -f 1); exit 1; fi
-              echo "Installing repetition_detection_cap.patch"
-              install -D -m 644 /untrusted-vllm-patch/vllm-patch-repetition-detection-cap-patch/repetition_detection_cap.patch /vllm-workspace/repetition_detection_cap.patch
-              if [ $(sha256sum /vllm-workspace/repetition_detection_cap.patch | cut -d ' ' -f 1) != 'ee8df3f07bc6da6ea1c178f8c85aea9723b807eeb826886a7db0519953345ea4' ]; then echo repetition_detection_cap.patch hash mismatch: $(sha256sum /vllm-workspace/repetition_detection_cap.patch | cut -d ' ' -f 1); exit 1; fi
-              patch --batch --fuzz=0 -p1 -d /usr/local/lib/python3.12/dist-packages < /vllm-workspace/repetition_detection_cap.patch
-              echo "Installing anthropic_usage_stream.patch"
-              install -D -m 644 /untrusted-vllm-patch/vllm-patch-anthropic-usage-stream-patch/anthropic_usage_stream.patch /vllm-workspace/anthropic_usage_stream.patch
-              if [ $(sha256sum /vllm-workspace/anthropic_usage_stream.patch | cut -d ' ' -f 1) != '06105898fa8effe733857487d957de8098617d76e1ab3cc4b19fec86170cdfe6' ]; then echo anthropic_usage_stream.patch hash mismatch: $(sha256sum /vllm-workspace/anthropic_usage_stream.patch | cut -d ' ' -f 1); exit 1; fi
-              patch --batch --fuzz=0 -p1 -d /usr/local/lib/python3.12/dist-packages < /vllm-workspace/anthropic_usage_stream.patch
-              echo "Installing dump_input_anonymization.patch"
-              install -D -m 644 /untrusted-vllm-patch/vllm-patch-dump-input-anonymization-patch/dump_input_anonymization.patch /vllm-workspace/dump_input_anonymization.patch
-              if [ $(sha256sum /vllm-workspace/dump_input_anonymization.patch | cut -d ' ' -f 1) != '0570de23f063309ba7a7cab12dfb18d42c7d5876c16b77d46d9fd20bd9a41c0d' ]; then echo dump_input_anonymization.patch hash mismatch: $(sha256sum /vllm-workspace/dump_input_anonymization.patch | cut -d ' ' -f 1); exit 1; fi
-              patch --batch --fuzz=0 -p1 -d /usr/local/lib/python3.12/dist-packages < /vllm-workspace/dump_input_anonymization.patch
-              echo "Installing transcriptions_stream_usage.patch"
-              install -D -m 644 /untrusted-vllm-patch/vllm-patch-transcriptions-stream-usage-patch/transcriptions_stream_usage.patch /vllm-workspace/transcriptions_stream_usage.patch
-              if [ $(sha256sum /vllm-workspace/transcriptions_stream_usage.patch | cut -d ' ' -f 1) != '2c146fd3c9ee1636ab2fe650f941f6cbf987e258e34d73d2e8be094929a56009' ]; then echo transcriptions_stream_usage.patch hash mismatch: $(sha256sum /vllm-workspace/transcriptions_stream_usage.patch | cut -d ' ' -f 1); exit 1; fi
-              patch --batch --fuzz=0 -p1 -d /usr/local/lib/python3.12/dist-packages < /vllm-workspace/transcriptions_stream_usage.patch
-              echo "Installing no_tools_tool_call_ban.patch"
-              install -D -m 644 /untrusted-vllm-patch/vllm-patch-no-tools-tool-call-ban-patch/no_tools_tool_call_ban.patch /vllm-workspace/no_tools_tool_call_ban.patch
-              if [ $(sha256sum /vllm-workspace/no_tools_tool_call_ban.patch | cut -d ' ' -f 1) != 'f992ba02b101d90cea1abe8d3b5cc04e9e4b07189767266f8f6b6f6a944ad4b8' ]; then echo no_tools_tool_call_ban.patch hash mismatch: $(sha256sum /vllm-workspace/no_tools_tool_call_ban.patch | cut -d ' ' -f 1); exit 1; fi
-              patch --batch --fuzz=0 -p1 -d /usr/local/lib/python3.12/dist-packages < /vllm-workspace/no_tools_tool_call_ban.patch
-              echo "Installing glm47_prompt_closes_reasoning.patch"
-              install -D -m 644 /untrusted-vllm-patch/vllm-patch-glm47-prompt-closes-reasoning-patch/glm47_prompt_closes_reasoning.patch /vllm-workspace/glm47_prompt_closes_reasoning.patch
-              if [ $(sha256sum /vllm-workspace/glm47_prompt_closes_reasoning.patch | cut -d ' ' -f 1) != '9be7e416c0f5cd09a85604db6a378bbb1eade98c9472be1f7ff87a7007c04ab3' ]; then echo glm47_prompt_closes_reasoning.patch hash mismatch: $(sha256sum /vllm-workspace/glm47_prompt_closes_reasoning.patch | cut -d ' ' -f 1); exit 1; fi
-              patch --batch --fuzz=0 -p1 -d /usr/local/lib/python3.12/dist-packages < /vllm-workspace/glm47_prompt_closes_reasoning.patch
-              echo "Installing nixl_agent_config.patch"
-              install -D -m 644 /untrusted-vllm-patch/vllm-patch-nixl-agent-config-patch/nixl_agent_config.patch /vllm-workspace/nixl_agent_config.patch
-              if [ $(sha256sum /vllm-workspace/nixl_agent_config.patch | cut -d ' ' -f 1) != '3380de0182622833a22b66eccdcdd43c27c2b65eaad069af9857bf460b8d9ba0' ]; then echo nixl_agent_config.patch hash mismatch: $(sha256sum /vllm-workspace/nixl_agent_config.patch | cut -d ' ' -f 1); exit 1; fi
-              patch --batch --fuzz=0 -p1 -d /usr/local/lib/python3.12/dist-packages < /vllm-workspace/nixl_agent_config.patch
-              echo "Installing nixl_lease_fence.patch"
-              install -D -m 644 /untrusted-vllm-patch/vllm-patch-nixl-lease-fence-patch/nixl_lease_fence.patch /vllm-workspace/nixl_lease_fence.patch
-              if [ $(sha256sum /vllm-workspace/nixl_lease_fence.patch | cut -d ' ' -f 1) != '8afe086c1082dc76621e298b85831c8a3b3bd90c3f5a9b48054062d880866f3e' ]; then echo nixl_lease_fence.patch hash mismatch: $(sha256sum /vllm-workspace/nixl_lease_fence.patch | cut -d ' ' -f 1); exit 1; fi
-              patch --batch --fuzz=0 -p1 -d /usr/local/lib/python3.12/dist-packages < /vllm-workspace/nixl_lease_fence.patch
-              echo "Installing validate_transfer_events.patch"
-              install -D -m 644 /untrusted-vllm-patch/vllm-patch-validate-transfer-events-patch/validate_transfer_events.patch /vllm-workspace/validate_transfer_events.patch
-              if [ $(sha256sum /vllm-workspace/validate_transfer_events.patch | cut -d ' ' -f 1) != 'e04b257e8f18fe2e6646211e4a63f64871a91c633c5f3ba8a523f87dfb51647a' ]; then echo validate_transfer_events.patch hash mismatch: $(sha256sum /vllm-workspace/validate_transfer_events.patch | cut -d ' ' -f 1); exit 1; fi
-              patch --batch --fuzz=0 -p1 -d /usr/local/lib/python3.12/dist-packages < /vllm-workspace/validate_transfer_events.patch
-              echo "Installing structured_output_json_separators.patch"
-              install -D -m 644 /untrusted-vllm-patch/vllm-patch-structured-output-json-separators-patch/structured_output_json_separators.patch /vllm-workspace/structured_output_json_separators.patch
-              if [ $(sha256sum /vllm-workspace/structured_output_json_separators.patch | cut -d ' ' -f 1) != '0e8df3f8576e48c27eca382961cafeeff656cc65a2cf38fe44ca40546beda79a' ]; then echo structured_output_json_separators.patch hash mismatch: $(sha256sum /vllm-workspace/structured_output_json_separators.patch | cut -d ' ' -f 1); exit 1; fi
-              patch --batch --fuzz=0 -p1 -d /usr/local/lib/python3.12/dist-packages < /vllm-workspace/structured_output_json_separators.patch
-              echo "Installing sparse_indexer_empty_chunk.patch"
-              install -D -m 644 /untrusted-vllm-patch/vllm-patch-sparse-indexer-empty-chunk-patch/sparse_indexer_empty_chunk.patch /vllm-workspace/sparse_indexer_empty_chunk.patch
-              if [ $(sha256sum /vllm-workspace/sparse_indexer_empty_chunk.patch | cut -d ' ' -f 1) != 'dccd843d6c5bc3e821a17974bdbf4621366718b95fd4a2875da8bfc4a1a55d03' ]; then echo sparse_indexer_empty_chunk.patch hash mismatch: $(sha256sum /vllm-workspace/sparse_indexer_empty_chunk.patch | cut -d ' ' -f 1); exit 1; fi
-              patch --batch --fuzz=0 -p1 -d /usr/local/lib/python3.12/dist-packages < /vllm-workspace/sparse_indexer_empty_chunk.patch
-              echo "Installing flashkda_prefill_workspace.patch"
-              install -D -m 644 /untrusted-vllm-patch/vllm-patch-flashkda-prefill-workspace-patch/flashkda_prefill_workspace.patch /vllm-workspace/flashkda_prefill_workspace.patch
-              if [ $(sha256sum /vllm-workspace/flashkda_prefill_workspace.patch | cut -d ' ' -f 1) != 'c18b4d037b820d972779bba3575f09bba1a2444b834a528245fb6c76aecc8cd7' ]; then echo flashkda_prefill_workspace.patch hash mismatch: $(sha256sum /vllm-workspace/flashkda_prefill_workspace.patch | cut -d ' ' -f 1); exit 1; fi
-              patch --batch --fuzz=0 -p1 -d /usr/local/lib/python3.12/dist-packages < /vllm-workspace/flashkda_prefill_workspace.patch
-              echo "Installing cc_disable_uva.patch"
-              install -D -m 644 /untrusted-vllm-patch/vllm-patch-cc-disable-uva-patch/cc_disable_uva.patch /vllm-workspace/cc_disable_uva.patch
-              if [ $(sha256sum /vllm-workspace/cc_disable_uva.patch | cut -d ' ' -f 1) != 'c66c308dd302e9fa73ac50f1d58d8151853a2a8065ff54048d6185a14db5ff9e' ]; then echo cc_disable_uva.patch hash mismatch: $(sha256sum /vllm-workspace/cc_disable_uva.patch | cut -d ' ' -f 1); exit 1; fi
-              patch --batch --fuzz=0 -p1 -d /usr/local/lib/python3.12/dist-packages < /vllm-workspace/cc_disable_uva.patch
-              echo "Installing cc_staged_copies.patch"
-              install -D -m 644 /untrusted-vllm-patch/vllm-patch-cc-staged-copies-patch/cc_staged_copies.patch /vllm-workspace/cc_staged_copies.patch
-              if [ $(sha256sum /vllm-workspace/cc_staged_copies.patch | cut -d ' ' -f 1) != '8ba1a345f3de490172a33a7ce6c64f40bacdbe20e2b50e33ffd1e83248efae35' ]; then echo cc_staged_copies.patch hash mismatch: $(sha256sum /vllm-workspace/cc_staged_copies.patch | cut -d ' ' -f 1); exit 1; fi
-              patch --batch --fuzz=0 -p1 -d /usr/local/lib/python3.12/dist-packages < /vllm-workspace/cc_staged_copies.patch
-              # --no-build-isolation builds without a venv using setuptools.
-              # --offline verifies the declared dependencies are present without using network.
-              uv pip install --system --no-build-isolation --offline /vllm-workspace/privatemode-stat-logger
-              # Each model gets a separate UID for independent bootstrap and restarts.
-              vllm_uid=10001
-              python3 -I -S /vllm-workspace/restrict-vllm-network.py "$vllm_uid"
-              exec env HOME=/vllm-workspace setpriv --reuid="$vllm_uid" --regid="$vllm_uid" --clear-groups \
-                --bounding-set=-all --inh-caps=-all --ambient-caps=-all --no-new-privs \
-                vllm serve "$@"
-            - _
+              # The key comes from a file: an env var from a Secret would put the key into the Contrast policy,
+              # which is readable by anyone allowed to get pods. The error message omits the file's content.
+              watermark_config=$(python3 -I -S -c '
+              import json, os, sys
+              config = json.loads(os.environ["PRIVATEMODE_WATERMARK_CONFIG"])
+              try:
+                  with open("/var/run/secrets/watermark/key") as f:
+                      key = f.read().strip()
+                  if not (key.isascii() and key.isdigit() and len(key) <= 20 and int(key) < 2**64):
+                      raise ValueError
+              except Exception:
+                  sys.exit("watermark: /var/run/secrets/watermark/key must hold an unsigned 64-bit integer")
+              config["key"] = int(key)
+              print(json.dumps(config))
+              ') || exit 1
+              # After the model path: --served-model-name takes several values and stays last.
+              set -- "$1" "$2" --watermark-config "$watermark_config" "${@:3}"
+              exec /usr/share/vllm/entrypoint.sh "$@"
+            - entrypoint
           args:
+            - serve
             - '/mnt/modelweights-glm-5.3-flash-0'
             - '--host=127.0.0.1'
             - '--port=8000'
             - '--enable-prompt-tokens-details'
-            - '--allowed-media-domains=/'
             - '--mm-hasher-algorithm=sha256'
             - '--tensor-parallel-size=2'
             - '--gpu-memory-utilization=0.1'
@@ -1441,7 +948,7 @@ spec:
             - '--kv-offloading-backend=native'
             - '--max-num-seqs=400'
             - '--max-model-len=1048576'
-            - '--chat-template=/vllm-workspace/chat_template_glm-5.3-flash.jinja'
+            - '--chat-template=/usr/share/vllm/assets/chat_template_glm-5.3-flash.jinja'
             - '--enable-auto-tool-choice'
             - '--tool-call-parser'
             - 'glm47'
@@ -1477,98 +984,12 @@ spec:
               mountPropagation: HostToContainer
             - name: workload-start-marker
               mountPath: '/var/run/workload-marker'
-            - name: vllm-pylock
-              mountPath: /untrusted-pylock
-              readOnly: true
-            - name: vllm-patch-anthropic-usage-stream-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-anthropic-usage-stream-patch
-              readOnly: true
-            - name: vllm-patch-cc-disable-uva-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-cc-disable-uva-patch
-              readOnly: true
-            - name: vllm-patch-cc-staged-copies-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-cc-staged-copies-patch
-              readOnly: true
-            - name: vllm-patch-chat-template-glm-5-3-flash-jinja
-              mountPath: /untrusted-vllm-patch/vllm-patch-chat-template-glm-5-3-flash-jinja
-              readOnly: true
-            - name: vllm-patch-chat-template-glm-5-3-jinja
-              mountPath: /untrusted-vllm-patch/vllm-patch-chat-template-glm-5-3-jinja
-              readOnly: true
-            - name: vllm-patch-deepseek-logits-processor-py
-              mountPath: /untrusted-vllm-patch/vllm-patch-deepseek-logits-processor-py
-              readOnly: true
-            - name: vllm-patch-dump-input-anonymization-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-dump-input-anonymization-patch
-              readOnly: true
-            - name: vllm-patch-eager-nccl-groups-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-eager-nccl-groups-patch
-              readOnly: true
-            - name: vllm-patch-flashkda-prefill-workspace-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-flashkda-prefill-workspace-patch
-              readOnly: true
-            - name: vllm-patch-generation-config-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-generation-config-patch
-              readOnly: true
-            - name: vllm-patch-generation-config-voxtral-json
-              mountPath: /untrusted-vllm-patch/vllm-patch-generation-config-voxtral-json
-              readOnly: true
-            - name: vllm-patch-glm47-prompt-closes-reasoning-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-glm47-prompt-closes-reasoning-patch
-              readOnly: true
-            - name: vllm-patch-glm-logits-processor-py
-              mountPath: /untrusted-vllm-patch/vllm-patch-glm-logits-processor-py
-              readOnly: true
-            - name: vllm-patch-language-penalty-py
-              mountPath: /untrusted-vllm-patch/vllm-patch-language-penalty-py
-              readOnly: true
-            - name: vllm-patch-nixl-agent-config-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-nixl-agent-config-patch
-              readOnly: true
-            - name: vllm-patch-nixl-lease-fence-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-nixl-lease-fence-patch
-              readOnly: true
-            - name: vllm-patch-no-tools-tool-call-ban-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-no-tools-tool-call-ban-patch
-              readOnly: true
-            - name: vllm-patch-preload-gpt-oss-120b-tokenizer-sh
-              mountPath: /untrusted-vllm-patch/vllm-patch-preload-gpt-oss-120b-tokenizer-sh
-              readOnly: true
-            - name: vllm-patch-repetition-detection-cap-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-repetition-detection-cap-patch
-              readOnly: true
-            - name: vllm-patch-restrict-vllm-network-py
-              mountPath: /untrusted-vllm-patch/vllm-patch-restrict-vllm-network-py
-              readOnly: true
-            - name: vllm-patch-sitecustomize-py
-              mountPath: /untrusted-vllm-patch/vllm-patch-sitecustomize-py
-              readOnly: true
-            - name: vllm-patch-skip-special-tokens-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-skip-special-tokens-patch
-              readOnly: true
-            - name: vllm-patch-sparse-indexer-empty-chunk-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-sparse-indexer-empty-chunk-patch
-              readOnly: true
-            - name: vllm-patch-structured-output-json-separators-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-structured-output-json-separators-patch
-              readOnly: true
-            - name: vllm-patch-torchcodec-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-torchcodec-patch
-              readOnly: true
-            - name: vllm-patch-transcriptions-stream-usage-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-transcriptions-stream-usage-patch
-              readOnly: true
-            - name: vllm-patch-validate-transfer-events-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-validate-transfer-events-patch
-              readOnly: true
-            - name: vllm-patch-voxtral-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-voxtral-patch
-              readOnly: true
-            - name: vllm-patch-privatemode-stat-logger-privatemode-stat-logger-py
-              mountPath: /untrusted-vllm-patch/vllm-patch-privatemode-stat-logger-privatemode-stat-logger-py
-              readOnly: true
-            - name: vllm-patch-privatemode-stat-logger-pyproject-toml
-              mountPath: /untrusted-vllm-patch/vllm-patch-privatemode-stat-logger-pyproject-toml
+            - name: vllm-workspace-0
+              mountPath: /vllm-workspace
+            - name: vllm-tmp-0
+              mountPath: /tmp
+            - name: watermark-key
+              mountPath: /var/run/secrets/watermark
               readOnly: true
           resources:
             requests:
@@ -1579,7 +1000,7 @@ spec:
               memory: 320Gi
               "nvidia.com/GB100_B200": 2
         - name: inference-proxy-glm-5-3-flash-0
-          image: ghcr.io/edgelesssys/privatemode/inference-proxy:v1.64.0@sha256:c806a33f7d340ffa9db53ba73ecca40c1d582b0d7e14474631903b1d83fdd07d
+          image: ghcr.io/edgelesssys/privatemode/inference-proxy:v1.65.0@sha256:95386432ffd2bce919459738beb6da6d13b7223f1a8e41b748ce60cf7d1fc66d
           ports:
             - containerPort: 8085
             - containerPort: 8185
@@ -1595,7 +1016,7 @@ spec:
             - '--workload-reachability-url=http://127.0.0.1:8000/v1/models'
             - '--workload-start-marker=/var/run/workload-marker/glm-5-3-flash-0'
             - '--workload-metrics=http://127.0.0.1:8000/metrics'
-            - '--secret-svc-address=secret-service-internal.continuum-13d78c.svc.cluster.local'
+            - '--secret-svc-address=secret-service-internal.continuum-c26fa4.svc.cluster.local'
             - '--etcd-member-cert=/contrast/tls-config/certChain.pem'
             - '--etcd-member-key=/contrast/tls-config/key.pem'
             - '--etcd-ca=/contrast/tls-config/mesh-ca.pem'
@@ -1603,7 +1024,8 @@ spec:
             - '--identity-key-path=/var/run/secrets/identity/tls.key'
             - '--identity-ca-path=/var/run/secrets/identity/ca.crt'
             - '--workload-tasks=generate,tool_calling,vision'
-            - '--usage-collector-endpoint=usage-collector.continuum-13d78c.svc.cluster.local:3000'
+            - '--enforce-watermarking'
+            - '--usage-collector-endpoint=usage-collector.continuum-c26fa4.svc.cluster.local:3000'
             - '--otlp-traces-endpoint=continuum-infra-monitoring-alloy.continuum-infra.svc.cluster.local:4317'
             - '--trace-listen-port=4317'
           readinessProbe:
@@ -1660,99 +1082,18 @@ spec:
         - emptyDir:
             medium: Memory
           name: workload-start-marker
-        - name: vllm-pylock
-          configMap:
-            name: vllm-pylock
-        - name: vllm-patch-anthropic-usage-stream-patch
-          configMap:
-            name: vllm-patch-anthropic-usage-stream-patch
-        - name: vllm-patch-cc-disable-uva-patch
-          configMap:
-            name: vllm-patch-cc-disable-uva-patch
-        - name: vllm-patch-cc-staged-copies-patch
-          configMap:
-            name: vllm-patch-cc-staged-copies-patch
-        - name: vllm-patch-chat-template-glm-5-3-flash-jinja
-          configMap:
-            name: vllm-patch-chat-template-glm-5-3-flash-jinja
-        - name: vllm-patch-chat-template-glm-5-3-jinja
-          configMap:
-            name: vllm-patch-chat-template-glm-5-3-jinja
-        - name: vllm-patch-deepseek-logits-processor-py
-          configMap:
-            name: vllm-patch-deepseek-logits-processor-py
-        - name: vllm-patch-dump-input-anonymization-patch
-          configMap:
-            name: vllm-patch-dump-input-anonymization-patch
-        - name: vllm-patch-eager-nccl-groups-patch
-          configMap:
-            name: vllm-patch-eager-nccl-groups-patch
-        - name: vllm-patch-flashkda-prefill-workspace-patch
-          configMap:
-            name: vllm-patch-flashkda-prefill-workspace-patch
-        - name: vllm-patch-generation-config-patch
-          configMap:
-            name: vllm-patch-generation-config-patch
-        - name: vllm-patch-generation-config-voxtral-json
-          configMap:
-            name: vllm-patch-generation-config-voxtral-json
-        - name: vllm-patch-glm47-prompt-closes-reasoning-patch
-          configMap:
-            name: vllm-patch-glm47-prompt-closes-reasoning-patch
-        - name: vllm-patch-glm-logits-processor-py
-          configMap:
-            name: vllm-patch-glm-logits-processor-py
-        - name: vllm-patch-language-penalty-py
-          configMap:
-            name: vllm-patch-language-penalty-py
-        - name: vllm-patch-nixl-agent-config-patch
-          configMap:
-            name: vllm-patch-nixl-agent-config-patch
-        - name: vllm-patch-nixl-lease-fence-patch
-          configMap:
-            name: vllm-patch-nixl-lease-fence-patch
-        - name: vllm-patch-no-tools-tool-call-ban-patch
-          configMap:
-            name: vllm-patch-no-tools-tool-call-ban-patch
-        - name: vllm-patch-preload-gpt-oss-120b-tokenizer-sh
-          configMap:
-            name: vllm-patch-preload-gpt-oss-120b-tokenizer-sh
-        - name: vllm-patch-repetition-detection-cap-patch
-          configMap:
-            name: vllm-patch-repetition-detection-cap-patch
-        - name: vllm-patch-restrict-vllm-network-py
-          configMap:
-            name: vllm-patch-restrict-vllm-network-py
-        - name: vllm-patch-sitecustomize-py
-          configMap:
-            name: vllm-patch-sitecustomize-py
-        - name: vllm-patch-skip-special-tokens-patch
-          configMap:
-            name: vllm-patch-skip-special-tokens-patch
-        - name: vllm-patch-sparse-indexer-empty-chunk-patch
-          configMap:
-            name: vllm-patch-sparse-indexer-empty-chunk-patch
-        - name: vllm-patch-structured-output-json-separators-patch
-          configMap:
-            name: vllm-patch-structured-output-json-separators-patch
-        - name: vllm-patch-torchcodec-patch
-          configMap:
-            name: vllm-patch-torchcodec-patch
-        - name: vllm-patch-transcriptions-stream-usage-patch
-          configMap:
-            name: vllm-patch-transcriptions-stream-usage-patch
-        - name: vllm-patch-validate-transfer-events-patch
-          configMap:
-            name: vllm-patch-validate-transfer-events-patch
-        - name: vllm-patch-voxtral-patch
-          configMap:
-            name: vllm-patch-voxtral-patch
-        - name: vllm-patch-privatemode-stat-logger-privatemode-stat-logger-py
-          configMap:
-            name: vllm-patch-privatemode-stat-logger-privatemode-stat-logger-py
-        - name: vllm-patch-privatemode-stat-logger-pyproject-toml
-          configMap:
-            name: vllm-patch-privatemode-stat-logger-pyproject-toml
+        - name: vllm-workspace-0
+          emptyDir:
+            medium: Memory
+        - name: vllm-tmp-0
+          emptyDir:
+            medium: Memory
+        - name: watermark-key
+          secret:
+            secretName: watermark-key
+            items:
+              - key: key
+                path: key
         - name: inference-proxy-glm-5-3-flash-0-identity
           secret:
             secretName: inference-proxy-glm-5-3-flash-0-identity-secret
@@ -1764,10 +1105,10 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: workload-gpt-oss-120b
-  namespace: continuum-13d78c
+  namespace: continuum-c26fa4
   labels:
     app: workload-gpt-oss-120b
-    app.kubernetes.io/instance: '13d78c'
+    app.kubernetes.io/instance: 'c26fa4'
 spec:
   selector:
     matchLabels:
@@ -1776,7 +1117,7 @@ spec:
     metadata:
       labels:
         app: workload-gpt-oss-120b
-        app.kubernetes.io/instance: '13d78c'
+        app.kubernetes.io/instance: 'c26fa4'
         privatemode.edgeless.systems/environment: 'production'
         privatemode.edgeless.systems/delete-when: coordinator-recovered
         privatemode.edgeless.systems/workload: ""
@@ -1789,7 +1130,7 @@ spec:
       runtimeClassName: contrast-cc-metal-qemu-snp-gpu
       initContainers:
         - name: kernel-log
-          image: ghcr.io/edgelesssys/privatemode/kernel-log:v1.64.0@sha256:a4faea1a5098f04aca84b969396dbecbb133c1ff171ab7d144e787a809b3d634
+          image: ghcr.io/edgelesssys/privatemode/kernel-log:v1.65.0@sha256:d7df9c398df352cdda61b3ecb912ca4b0c6c735bcb3baf107db8d884a7b5dc36
           restartPolicy: Always
           securityContext:
             allowPrivilegeEscalation: false
@@ -1808,7 +1149,7 @@ spec:
               mountPath: /var/run/continuum
             - mountPath: /contrast
               name: contrast-secrets
-          image: ghcr.io/edgelesssys/privatemode/attestation-agent:v1.64.0@sha256:7a9bdea69f2311f859bc659dea1b2ce0b2b369723c585416ba5685ade6b0b882
+          image: ghcr.io/edgelesssys/privatemode/attestation-agent:v1.65.0@sha256:6ee138f585cf885870168d4b0be1b73259e7d4831029b8dca4c424919c2f4360
           env:
             - name: NVIDIA_VISIBLE_DEVICES
               value: "all"
@@ -1825,7 +1166,7 @@ spec:
               add:
                 - SYS_ADMIN
         - name: disk-mounter-gpt-oss-120b-0
-          image: ghcr.io/edgelesssys/privatemode/disk-mounter:v1.64.0@sha256:f66f2ea5feb4a39ec4f8ec1e464e7d911ee2f67ef468603cb80fbcbf341ec931
+          image: ghcr.io/edgelesssys/privatemode/disk-mounter:v1.65.0@sha256:51d1049658d5d7020942d0721042edd0b570256593704922b826c60a5d0f82f9
           command:
             - /bin/sh
             - -ec
@@ -1852,8 +1193,9 @@ spec:
               devicePath: /dev/modelweights-gpt-oss-120b-0
       containers:
         - name: workload-gpt-oss-120b-0
-          image: docker.io/vllm/vllm-openai:v0.32.0-x86_64-zstd@sha256:9aa9a68bd05030a676652ebd41221263748acd055ff9f0f223d4b9e710d98b67
+          image: ghcr.io/edgelesssys/vllm:nix@sha256:27184770d30a49634336c7eab7428902e6b89e3f5896422eb3b4b838830b36ff
           securityContext:
+            readOnlyRootFilesystem: true
             runAsUser: 0
             runAsGroup: 0
             allowPrivilegeEscalation: false
@@ -1897,14 +1239,26 @@ spec:
               value: "8"
             - name: VLLM_ENGINE_READY_TIMEOUT_S
               value: "2400"
-            - name: VLLM_MEDIA_URL_ALLOW_REDIRECTS
-              value: "0"
-            - name: PYTHONPATH
-              value: /vllm-workspace
+            - name: VLLM_MEDIA_CONNECTOR
+              value: locked
+            - name: VLLM_ALLOWED_IMAGE_FORMATS
+              value: PNG,JPEG,WEBP,GIF,TIFF,BMP,JPEG2000,AVIF,PPM,TGA,PCX
+            - name: PRIVATEMODE_START_MARKER
+              value: "/var/run/workload-marker/gpt-oss-120b-0"
+            - name: PRIVATEMODE_SHM_SIZE
+              value: "82G"
+            - name: PRIVATEMODE_RESTRICT_NETWORK
+              value: "1"
+            - name: PRIVATEMODE_UID
+              value: "10001"
             - name: VLLM_ANTHROPIC_USAGE_STREAM_INTERVAL
               value: "20"
             - name: PRIVATEMODE_STAT_LOGGER_URL
               value: 'http://127.0.0.1:8285/SubmitStatsEvents'
+            - name: VLLM_PLUGINS
+              value: "privatemode_media_connector,privatemode_stat_logger"
+            - name: PRIVATEMODE_WATERMARK_CONFIG
+              value: "{\"algorithm\":\"dual_key_gumbel\",\"alpha\":0,\"assistant_turn_prefix\":\"\\u003c|start|\\u003eassistant\",\"delay_tokens\":32,\"tool_result_turn_prefix\":\"\\u003c|start|\\u003efunctions\",\"user_turn_prefix\":\"\\u003c|start|\\u003euser\"}"
             - name: OTEL_SERVICE_NAME
               value: 'vllm-gpt-oss-120b'
             - name: OTEL_EXPORTER_OTLP_TRACES_INSECURE
@@ -1915,67 +1269,33 @@ spec:
               value: "all"
           command:
             - /bin/bash
-            - -ec
+            - -c
             - |
-              # Resize the guest tmpfs before allocating any KV offload buffers.
-              mount -o remount,size=82G /dev/shm
-              # Publish a fresh token for the inference-proxy restart detection.
-              cat /proc/sys/kernel/random/uuid > '/var/run/workload-marker/gpt-oss-120b-0.tmp'
-              mv '/var/run/workload-marker/gpt-oss-120b-0.tmp' '/var/run/workload-marker/gpt-oss-120b-0'
-              mkdir -p /vllm-workspace
-              echo "Installing privatemode-stat-logger/privatemode_stat_logger.py"
-              install -D -m 644 /untrusted-vllm-patch/vllm-patch-privatemode-stat-logger-privatemode-stat-logger-py/privatemode_stat_logger.py /vllm-workspace/privatemode-stat-logger/privatemode_stat_logger.py
-              if [ $(sha256sum /vllm-workspace/privatemode-stat-logger/privatemode_stat_logger.py | cut -d ' ' -f 1) != '223a2337d47cf0e86d3e7ad55bbc9ce3cd5e41d10f611814373fe54d397bddc6' ]; then echo privatemode-stat-logger/privatemode_stat_logger.py hash mismatch: $(sha256sum /vllm-workspace/privatemode-stat-logger/privatemode_stat_logger.py | cut -d ' ' -f 1); exit 1; fi
-              echo "Installing privatemode-stat-logger/pyproject.toml"
-              install -D -m 644 /untrusted-vllm-patch/vllm-patch-privatemode-stat-logger-pyproject-toml/pyproject.toml /vllm-workspace/privatemode-stat-logger/pyproject.toml
-              if [ $(sha256sum /vllm-workspace/privatemode-stat-logger/pyproject.toml | cut -d ' ' -f 1) != '4c1a7b6fbfd6801445b3f9d3cc09953cd9af518ec997a319796a84e7278b6a21' ]; then echo privatemode-stat-logger/pyproject.toml hash mismatch: $(sha256sum /vllm-workspace/privatemode-stat-logger/pyproject.toml | cut -d ' ' -f 1); exit 1; fi
-              echo "Installing restrict-vllm-network.py"
-              install -D -m 644 /untrusted-vllm-patch/vllm-patch-restrict-vllm-network-py/restrict-vllm-network.py /vllm-workspace/restrict-vllm-network.py
-              if [ $(sha256sum /vllm-workspace/restrict-vllm-network.py | cut -d ' ' -f 1) != '266a0927ea919db3d1ae35e221cef2ee0701d051f2bbebb3be08fd385a7864a2' ]; then echo restrict-vllm-network.py hash mismatch: $(sha256sum /vllm-workspace/restrict-vllm-network.py | cut -d ' ' -f 1); exit 1; fi
-              echo "Installing repetition_detection_cap.patch"
-              install -D -m 644 /untrusted-vllm-patch/vllm-patch-repetition-detection-cap-patch/repetition_detection_cap.patch /vllm-workspace/repetition_detection_cap.patch
-              if [ $(sha256sum /vllm-workspace/repetition_detection_cap.patch | cut -d ' ' -f 1) != 'ee8df3f07bc6da6ea1c178f8c85aea9723b807eeb826886a7db0519953345ea4' ]; then echo repetition_detection_cap.patch hash mismatch: $(sha256sum /vllm-workspace/repetition_detection_cap.patch | cut -d ' ' -f 1); exit 1; fi
-              patch --batch --fuzz=0 -p1 -d /usr/local/lib/python3.12/dist-packages < /vllm-workspace/repetition_detection_cap.patch
-              echo "Installing anthropic_usage_stream.patch"
-              install -D -m 644 /untrusted-vllm-patch/vllm-patch-anthropic-usage-stream-patch/anthropic_usage_stream.patch /vllm-workspace/anthropic_usage_stream.patch
-              if [ $(sha256sum /vllm-workspace/anthropic_usage_stream.patch | cut -d ' ' -f 1) != '06105898fa8effe733857487d957de8098617d76e1ab3cc4b19fec86170cdfe6' ]; then echo anthropic_usage_stream.patch hash mismatch: $(sha256sum /vllm-workspace/anthropic_usage_stream.patch | cut -d ' ' -f 1); exit 1; fi
-              patch --batch --fuzz=0 -p1 -d /usr/local/lib/python3.12/dist-packages < /vllm-workspace/anthropic_usage_stream.patch
-              echo "Installing dump_input_anonymization.patch"
-              install -D -m 644 /untrusted-vllm-patch/vllm-patch-dump-input-anonymization-patch/dump_input_anonymization.patch /vllm-workspace/dump_input_anonymization.patch
-              if [ $(sha256sum /vllm-workspace/dump_input_anonymization.patch | cut -d ' ' -f 1) != '0570de23f063309ba7a7cab12dfb18d42c7d5876c16b77d46d9fd20bd9a41c0d' ]; then echo dump_input_anonymization.patch hash mismatch: $(sha256sum /vllm-workspace/dump_input_anonymization.patch | cut -d ' ' -f 1); exit 1; fi
-              patch --batch --fuzz=0 -p1 -d /usr/local/lib/python3.12/dist-packages < /vllm-workspace/dump_input_anonymization.patch
-              echo "Installing transcriptions_stream_usage.patch"
-              install -D -m 644 /untrusted-vllm-patch/vllm-patch-transcriptions-stream-usage-patch/transcriptions_stream_usage.patch /vllm-workspace/transcriptions_stream_usage.patch
-              if [ $(sha256sum /vllm-workspace/transcriptions_stream_usage.patch | cut -d ' ' -f 1) != '2c146fd3c9ee1636ab2fe650f941f6cbf987e258e34d73d2e8be094929a56009' ]; then echo transcriptions_stream_usage.patch hash mismatch: $(sha256sum /vllm-workspace/transcriptions_stream_usage.patch | cut -d ' ' -f 1); exit 1; fi
-              patch --batch --fuzz=0 -p1 -d /usr/local/lib/python3.12/dist-packages < /vllm-workspace/transcriptions_stream_usage.patch
-              echo "Installing cc_disable_uva.patch"
-              install -D -m 644 /untrusted-vllm-patch/vllm-patch-cc-disable-uva-patch/cc_disable_uva.patch /vllm-workspace/cc_disable_uva.patch
-              if [ $(sha256sum /vllm-workspace/cc_disable_uva.patch | cut -d ' ' -f 1) != 'c66c308dd302e9fa73ac50f1d58d8151853a2a8065ff54048d6185a14db5ff9e' ]; then echo cc_disable_uva.patch hash mismatch: $(sha256sum /vllm-workspace/cc_disable_uva.patch | cut -d ' ' -f 1); exit 1; fi
-              patch --batch --fuzz=0 -p1 -d /usr/local/lib/python3.12/dist-packages < /vllm-workspace/cc_disable_uva.patch
-              echo "Installing cc_staged_copies.patch"
-              install -D -m 644 /untrusted-vllm-patch/vllm-patch-cc-staged-copies-patch/cc_staged_copies.patch /vllm-workspace/cc_staged_copies.patch
-              if [ $(sha256sum /vllm-workspace/cc_staged_copies.patch | cut -d ' ' -f 1) != '8ba1a345f3de490172a33a7ce6c64f40bacdbe20e2b50e33ffd1e83248efae35' ]; then echo cc_staged_copies.patch hash mismatch: $(sha256sum /vllm-workspace/cc_staged_copies.patch | cut -d ' ' -f 1); exit 1; fi
-              patch --batch --fuzz=0 -p1 -d /usr/local/lib/python3.12/dist-packages < /vllm-workspace/cc_staged_copies.patch
-              echo "Installing preload-gpt-oss-120b-tokenizer.sh"
-              install -D -m 644 /untrusted-vllm-patch/vllm-patch-preload-gpt-oss-120b-tokenizer-sh/preload-gpt-oss-120b-tokenizer.sh /vllm-workspace/preload-gpt-oss-120b-tokenizer.sh
-              if [ $(sha256sum /vllm-workspace/preload-gpt-oss-120b-tokenizer.sh | cut -d ' ' -f 1) != '824eb430cfa963848c8d41f9ad2c9477acaf26584aa2719845f13e0fbf6d6916' ]; then echo preload-gpt-oss-120b-tokenizer.sh hash mismatch: $(sha256sum /vllm-workspace/preload-gpt-oss-120b-tokenizer.sh | cut -d ' ' -f 1); exit 1; fi
-              # --no-build-isolation builds without a venv using setuptools.
-              # --offline verifies the declared dependencies are present without using network.
-              uv pip install --system --no-build-isolation --offline /vllm-workspace/privatemode-stat-logger
-              source /vllm-workspace/preload-gpt-oss-120b-tokenizer.sh
-              # Each model gets a separate UID for independent bootstrap and restarts.
-              vllm_uid=10001
-              python3 -I -S /vllm-workspace/restrict-vllm-network.py "$vllm_uid"
-              exec env HOME=/vllm-workspace setpriv --reuid="$vllm_uid" --regid="$vllm_uid" --clear-groups \
-                --bounding-set=-all --inh-caps=-all --ambient-caps=-all --no-new-privs \
-                vllm serve "$@"
-            - _
+              # The key comes from a file: an env var from a Secret would put the key into the Contrast policy,
+              # which is readable by anyone allowed to get pods. The error message omits the file's content.
+              watermark_config=$(python3 -I -S -c '
+              import json, os, sys
+              config = json.loads(os.environ["PRIVATEMODE_WATERMARK_CONFIG"])
+              try:
+                  with open("/var/run/secrets/watermark/key") as f:
+                      key = f.read().strip()
+                  if not (key.isascii() and key.isdigit() and len(key) <= 20 and int(key) < 2**64):
+                      raise ValueError
+              except Exception:
+                  sys.exit("watermark: /var/run/secrets/watermark/key must hold an unsigned 64-bit integer")
+              config["key"] = int(key)
+              print(json.dumps(config))
+              ') || exit 1
+              # After the model path: --served-model-name takes several values and stays last.
+              set -- "$1" "$2" --watermark-config "$watermark_config" "${@:3}"
+              exec /usr/share/vllm/entrypoint.sh "$@"
+            - entrypoint
           args:
+            - serve
             - '/mnt/modelweights-gpt-oss-120b-0'
             - '--host=127.0.0.1'
             - '--port=8000'
             - '--enable-prompt-tokens-details'
-            - '--allowed-media-domains=/'
             - '--mm-hasher-algorithm=sha256'
             - '--gpu-memory-utilization=0.1'
             - '--kv-cache-memory-bytes=8.85g'
@@ -2008,98 +1328,12 @@ spec:
               mountPropagation: HostToContainer
             - name: workload-start-marker
               mountPath: '/var/run/workload-marker'
-            - name: vllm-pylock
-              mountPath: /untrusted-pylock
-              readOnly: true
-            - name: vllm-patch-anthropic-usage-stream-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-anthropic-usage-stream-patch
-              readOnly: true
-            - name: vllm-patch-cc-disable-uva-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-cc-disable-uva-patch
-              readOnly: true
-            - name: vllm-patch-cc-staged-copies-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-cc-staged-copies-patch
-              readOnly: true
-            - name: vllm-patch-chat-template-glm-5-3-flash-jinja
-              mountPath: /untrusted-vllm-patch/vllm-patch-chat-template-glm-5-3-flash-jinja
-              readOnly: true
-            - name: vllm-patch-chat-template-glm-5-3-jinja
-              mountPath: /untrusted-vllm-patch/vllm-patch-chat-template-glm-5-3-jinja
-              readOnly: true
-            - name: vllm-patch-deepseek-logits-processor-py
-              mountPath: /untrusted-vllm-patch/vllm-patch-deepseek-logits-processor-py
-              readOnly: true
-            - name: vllm-patch-dump-input-anonymization-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-dump-input-anonymization-patch
-              readOnly: true
-            - name: vllm-patch-eager-nccl-groups-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-eager-nccl-groups-patch
-              readOnly: true
-            - name: vllm-patch-flashkda-prefill-workspace-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-flashkda-prefill-workspace-patch
-              readOnly: true
-            - name: vllm-patch-generation-config-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-generation-config-patch
-              readOnly: true
-            - name: vllm-patch-generation-config-voxtral-json
-              mountPath: /untrusted-vllm-patch/vllm-patch-generation-config-voxtral-json
-              readOnly: true
-            - name: vllm-patch-glm47-prompt-closes-reasoning-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-glm47-prompt-closes-reasoning-patch
-              readOnly: true
-            - name: vllm-patch-glm-logits-processor-py
-              mountPath: /untrusted-vllm-patch/vllm-patch-glm-logits-processor-py
-              readOnly: true
-            - name: vllm-patch-language-penalty-py
-              mountPath: /untrusted-vllm-patch/vllm-patch-language-penalty-py
-              readOnly: true
-            - name: vllm-patch-nixl-agent-config-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-nixl-agent-config-patch
-              readOnly: true
-            - name: vllm-patch-nixl-lease-fence-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-nixl-lease-fence-patch
-              readOnly: true
-            - name: vllm-patch-no-tools-tool-call-ban-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-no-tools-tool-call-ban-patch
-              readOnly: true
-            - name: vllm-patch-preload-gpt-oss-120b-tokenizer-sh
-              mountPath: /untrusted-vllm-patch/vllm-patch-preload-gpt-oss-120b-tokenizer-sh
-              readOnly: true
-            - name: vllm-patch-repetition-detection-cap-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-repetition-detection-cap-patch
-              readOnly: true
-            - name: vllm-patch-restrict-vllm-network-py
-              mountPath: /untrusted-vllm-patch/vllm-patch-restrict-vllm-network-py
-              readOnly: true
-            - name: vllm-patch-sitecustomize-py
-              mountPath: /untrusted-vllm-patch/vllm-patch-sitecustomize-py
-              readOnly: true
-            - name: vllm-patch-skip-special-tokens-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-skip-special-tokens-patch
-              readOnly: true
-            - name: vllm-patch-sparse-indexer-empty-chunk-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-sparse-indexer-empty-chunk-patch
-              readOnly: true
-            - name: vllm-patch-structured-output-json-separators-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-structured-output-json-separators-patch
-              readOnly: true
-            - name: vllm-patch-torchcodec-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-torchcodec-patch
-              readOnly: true
-            - name: vllm-patch-transcriptions-stream-usage-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-transcriptions-stream-usage-patch
-              readOnly: true
-            - name: vllm-patch-validate-transfer-events-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-validate-transfer-events-patch
-              readOnly: true
-            - name: vllm-patch-voxtral-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-voxtral-patch
-              readOnly: true
-            - name: vllm-patch-privatemode-stat-logger-privatemode-stat-logger-py
-              mountPath: /untrusted-vllm-patch/vllm-patch-privatemode-stat-logger-privatemode-stat-logger-py
-              readOnly: true
-            - name: vllm-patch-privatemode-stat-logger-pyproject-toml
-              mountPath: /untrusted-vllm-patch/vllm-patch-privatemode-stat-logger-pyproject-toml
+            - name: vllm-workspace-0
+              mountPath: /vllm-workspace
+            - name: vllm-tmp-0
+              mountPath: /tmp
+            - name: watermark-key
+              mountPath: /var/run/secrets/watermark
               readOnly: true
           resources:
             requests:
@@ -2110,7 +1344,7 @@ spec:
               memory: 144Gi
               "nvidia.com/GH100_H100_PCIE": 1
         - name: inference-proxy-gpt-oss-120b-0
-          image: ghcr.io/edgelesssys/privatemode/inference-proxy:v1.64.0@sha256:c806a33f7d340ffa9db53ba73ecca40c1d582b0d7e14474631903b1d83fdd07d
+          image: ghcr.io/edgelesssys/privatemode/inference-proxy:v1.65.0@sha256:95386432ffd2bce919459738beb6da6d13b7223f1a8e41b748ce60cf7d1fc66d
           ports:
             - containerPort: 8085
             - containerPort: 8185
@@ -2126,7 +1360,7 @@ spec:
             - '--workload-reachability-url=http://127.0.0.1:8000/v1/models'
             - '--workload-start-marker=/var/run/workload-marker/gpt-oss-120b-0'
             - '--workload-metrics=http://127.0.0.1:8000/metrics'
-            - '--secret-svc-address=secret-service-internal.continuum-13d78c.svc.cluster.local'
+            - '--secret-svc-address=secret-service-internal.continuum-c26fa4.svc.cluster.local'
             - '--etcd-member-cert=/contrast/tls-config/certChain.pem'
             - '--etcd-member-key=/contrast/tls-config/key.pem'
             - '--etcd-ca=/contrast/tls-config/mesh-ca.pem'
@@ -2134,7 +1368,8 @@ spec:
             - '--identity-key-path=/var/run/secrets/identity/tls.key'
             - '--identity-ca-path=/var/run/secrets/identity/ca.crt'
             - '--workload-tasks=generate,tool_calling'
-            - '--usage-collector-endpoint=usage-collector.continuum-13d78c.svc.cluster.local:3000'
+            - '--enforce-watermarking'
+            - '--usage-collector-endpoint=usage-collector.continuum-c26fa4.svc.cluster.local:3000'
             - '--otlp-traces-endpoint=continuum-infra-monitoring-alloy.continuum-infra.svc.cluster.local:4317'
             - '--trace-listen-port=4317'
           readinessProbe:
@@ -2191,99 +1426,18 @@ spec:
         - emptyDir:
             medium: Memory
           name: workload-start-marker
-        - name: vllm-pylock
-          configMap:
-            name: vllm-pylock
-        - name: vllm-patch-anthropic-usage-stream-patch
-          configMap:
-            name: vllm-patch-anthropic-usage-stream-patch
-        - name: vllm-patch-cc-disable-uva-patch
-          configMap:
-            name: vllm-patch-cc-disable-uva-patch
-        - name: vllm-patch-cc-staged-copies-patch
-          configMap:
-            name: vllm-patch-cc-staged-copies-patch
-        - name: vllm-patch-chat-template-glm-5-3-flash-jinja
-          configMap:
-            name: vllm-patch-chat-template-glm-5-3-flash-jinja
-        - name: vllm-patch-chat-template-glm-5-3-jinja
-          configMap:
-            name: vllm-patch-chat-template-glm-5-3-jinja
-        - name: vllm-patch-deepseek-logits-processor-py
-          configMap:
-            name: vllm-patch-deepseek-logits-processor-py
-        - name: vllm-patch-dump-input-anonymization-patch
-          configMap:
-            name: vllm-patch-dump-input-anonymization-patch
-        - name: vllm-patch-eager-nccl-groups-patch
-          configMap:
-            name: vllm-patch-eager-nccl-groups-patch
-        - name: vllm-patch-flashkda-prefill-workspace-patch
-          configMap:
-            name: vllm-patch-flashkda-prefill-workspace-patch
-        - name: vllm-patch-generation-config-patch
-          configMap:
-            name: vllm-patch-generation-config-patch
-        - name: vllm-patch-generation-config-voxtral-json
-          configMap:
-            name: vllm-patch-generation-config-voxtral-json
-        - name: vllm-patch-glm47-prompt-closes-reasoning-patch
-          configMap:
-            name: vllm-patch-glm47-prompt-closes-reasoning-patch
-        - name: vllm-patch-glm-logits-processor-py
-          configMap:
-            name: vllm-patch-glm-logits-processor-py
-        - name: vllm-patch-language-penalty-py
-          configMap:
-            name: vllm-patch-language-penalty-py
-        - name: vllm-patch-nixl-agent-config-patch
-          configMap:
-            name: vllm-patch-nixl-agent-config-patch
-        - name: vllm-patch-nixl-lease-fence-patch
-          configMap:
-            name: vllm-patch-nixl-lease-fence-patch
-        - name: vllm-patch-no-tools-tool-call-ban-patch
-          configMap:
-            name: vllm-patch-no-tools-tool-call-ban-patch
-        - name: vllm-patch-preload-gpt-oss-120b-tokenizer-sh
-          configMap:
-            name: vllm-patch-preload-gpt-oss-120b-tokenizer-sh
-        - name: vllm-patch-repetition-detection-cap-patch
-          configMap:
-            name: vllm-patch-repetition-detection-cap-patch
-        - name: vllm-patch-restrict-vllm-network-py
-          configMap:
-            name: vllm-patch-restrict-vllm-network-py
-        - name: vllm-patch-sitecustomize-py
-          configMap:
-            name: vllm-patch-sitecustomize-py
-        - name: vllm-patch-skip-special-tokens-patch
-          configMap:
-            name: vllm-patch-skip-special-tokens-patch
-        - name: vllm-patch-sparse-indexer-empty-chunk-patch
-          configMap:
-            name: vllm-patch-sparse-indexer-empty-chunk-patch
-        - name: vllm-patch-structured-output-json-separators-patch
-          configMap:
-            name: vllm-patch-structured-output-json-separators-patch
-        - name: vllm-patch-torchcodec-patch
-          configMap:
-            name: vllm-patch-torchcodec-patch
-        - name: vllm-patch-transcriptions-stream-usage-patch
-          configMap:
-            name: vllm-patch-transcriptions-stream-usage-patch
-        - name: vllm-patch-validate-transfer-events-patch
-          configMap:
-            name: vllm-patch-validate-transfer-events-patch
-        - name: vllm-patch-voxtral-patch
-          configMap:
-            name: vllm-patch-voxtral-patch
-        - name: vllm-patch-privatemode-stat-logger-privatemode-stat-logger-py
-          configMap:
-            name: vllm-patch-privatemode-stat-logger-privatemode-stat-logger-py
-        - name: vllm-patch-privatemode-stat-logger-pyproject-toml
-          configMap:
-            name: vllm-patch-privatemode-stat-logger-pyproject-toml
+        - name: vllm-workspace-0
+          emptyDir:
+            medium: Memory
+        - name: vllm-tmp-0
+          emptyDir:
+            medium: Memory
+        - name: watermark-key
+          secret:
+            secretName: watermark-key
+            items:
+              - key: key
+                path: key
         - name: inference-proxy-gpt-oss-120b-0-identity
           secret:
             secretName: inference-proxy-gpt-oss-120b-0-identity-secret
@@ -2295,10 +1449,10 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: workload-whisper-qwen3-voxtral
-  namespace: continuum-13d78c
+  namespace: continuum-c26fa4
   labels:
     app: workload-whisper-qwen3-voxtral
-    app.kubernetes.io/instance: '13d78c'
+    app.kubernetes.io/instance: 'c26fa4'
 spec:
   selector:
     matchLabels:
@@ -2307,7 +1461,7 @@ spec:
     metadata:
       labels:
         app: workload-whisper-qwen3-voxtral
-        app.kubernetes.io/instance: '13d78c'
+        app.kubernetes.io/instance: 'c26fa4'
         privatemode.edgeless.systems/environment: 'production'
         privatemode.edgeless.systems/delete-when: coordinator-recovered
         privatemode.edgeless.systems/workload: ""
@@ -2320,7 +1474,7 @@ spec:
       runtimeClassName: contrast-cc-metal-qemu-snp-gpu
       initContainers:
         - name: kernel-log
-          image: ghcr.io/edgelesssys/privatemode/kernel-log:v1.64.0@sha256:a4faea1a5098f04aca84b969396dbecbb133c1ff171ab7d144e787a809b3d634
+          image: ghcr.io/edgelesssys/privatemode/kernel-log:v1.65.0@sha256:d7df9c398df352cdda61b3ecb912ca4b0c6c735bcb3baf107db8d884a7b5dc36
           restartPolicy: Always
           securityContext:
             allowPrivilegeEscalation: false
@@ -2339,7 +1493,7 @@ spec:
               mountPath: /var/run/continuum
             - mountPath: /contrast
               name: contrast-secrets
-          image: ghcr.io/edgelesssys/privatemode/attestation-agent:v1.64.0@sha256:7a9bdea69f2311f859bc659dea1b2ce0b2b369723c585416ba5685ade6b0b882
+          image: ghcr.io/edgelesssys/privatemode/attestation-agent:v1.65.0@sha256:6ee138f585cf885870168d4b0be1b73259e7d4831029b8dca4c424919c2f4360
           env:
             - name: NVIDIA_VISIBLE_DEVICES
               value: "all"
@@ -2356,7 +1510,7 @@ spec:
               add:
                 - SYS_ADMIN
         - name: disk-mounter-whisper-large-v3-0
-          image: ghcr.io/edgelesssys/privatemode/disk-mounter:v1.64.0@sha256:f66f2ea5feb4a39ec4f8ec1e464e7d911ee2f67ef468603cb80fbcbf341ec931
+          image: ghcr.io/edgelesssys/privatemode/disk-mounter:v1.65.0@sha256:51d1049658d5d7020942d0721042edd0b570256593704922b826c60a5d0f82f9
           command:
             - /bin/sh
             - -ec
@@ -2382,7 +1536,7 @@ spec:
             - name: modelweights-whisper-large-v3-0
               devicePath: /dev/modelweights-whisper-large-v3-0
         - name: disk-mounter-qwen3-embedding-4b-1
-          image: ghcr.io/edgelesssys/privatemode/disk-mounter:v1.64.0@sha256:f66f2ea5feb4a39ec4f8ec1e464e7d911ee2f67ef468603cb80fbcbf341ec931
+          image: ghcr.io/edgelesssys/privatemode/disk-mounter:v1.65.0@sha256:51d1049658d5d7020942d0721042edd0b570256593704922b826c60a5d0f82f9
           command:
             - /bin/sh
             - -ec
@@ -2408,7 +1562,7 @@ spec:
             - name: modelweights-qwen3-embedding-4b-1
               devicePath: /dev/modelweights-qwen3-embedding-4b-1
         - name: disk-mounter-voxtral-mini-3b-2
-          image: ghcr.io/edgelesssys/privatemode/disk-mounter:v1.64.0@sha256:f66f2ea5feb4a39ec4f8ec1e464e7d911ee2f67ef468603cb80fbcbf341ec931
+          image: ghcr.io/edgelesssys/privatemode/disk-mounter:v1.65.0@sha256:51d1049658d5d7020942d0721042edd0b570256593704922b826c60a5d0f82f9
           command:
             - /bin/sh
             - -ec
@@ -2435,8 +1589,9 @@ spec:
               devicePath: /dev/modelweights-voxtral-mini-3b-2
       containers:
         - name: workload-whisper-large-v3-0
-          image: docker.io/vllm/vllm-openai:v0.32.0-x86_64-zstd@sha256:9aa9a68bd05030a676652ebd41221263748acd055ff9f0f223d4b9e710d98b67
+          image: ghcr.io/edgelesssys/vllm:nix@sha256:27184770d30a49634336c7eab7428902e6b89e3f5896422eb3b4b838830b36ff
           securityContext:
+            readOnlyRootFilesystem: true
             runAsUser: 0
             runAsGroup: 0
             allowPrivilegeEscalation: false
@@ -2479,14 +1634,22 @@ spec:
               value: "8"
             - name: VLLM_ENGINE_READY_TIMEOUT_S
               value: "2400"
-            - name: VLLM_MEDIA_URL_ALLOW_REDIRECTS
-              value: "0"
-            - name: PYTHONPATH
-              value: /vllm-workspace
+            - name: VLLM_MEDIA_CONNECTOR
+              value: locked
+            - name: VLLM_ALLOWED_IMAGE_FORMATS
+              value: PNG,JPEG,WEBP,GIF,TIFF,BMP,JPEG2000,AVIF,PPM,TGA,PCX
+            - name: PRIVATEMODE_START_MARKER
+              value: "/var/run/workload-marker/whisper-large-v3-0"
+            - name: PRIVATEMODE_RESTRICT_NETWORK
+              value: "1"
+            - name: PRIVATEMODE_UID
+              value: "10001"
             - name: VLLM_ANTHROPIC_USAGE_STREAM_INTERVAL
               value: "20"
             - name: PRIVATEMODE_STAT_LOGGER_URL
               value: 'http://127.0.0.1:8285/SubmitStatsEvents'
+            - name: VLLM_PLUGINS
+              value: "privatemode_media_connector,privatemode_stat_logger"
             - name: VLLM_MAX_AUDIO_DECODE_BYTES
               value: "1073741824"
             - name: OTEL_SERVICE_NAME
@@ -2497,71 +1660,12 @@ spec:
               value: "expandable_segments:True"
             - name: NVIDIA_VISIBLE_DEVICES
               value: "all"
-          command:
-            - /bin/bash
-            - -ec
-            - |
-              # Publish a fresh token for the inference-proxy restart detection.
-              cat /proc/sys/kernel/random/uuid > '/var/run/workload-marker/whisper-large-v3-0.tmp'
-              mv '/var/run/workload-marker/whisper-large-v3-0.tmp' '/var/run/workload-marker/whisper-large-v3-0'
-              mkdir -p /vllm-workspace
-              cp /untrusted-pylock/pylock.audio.toml /vllm-workspace/pylock.audio.toml
-              if [ $(sha256sum /vllm-workspace/pylock.audio.toml | cut -d ' ' -f 1) != '9d0483120cc01b8b7e000cb77454932ff1c766230c1a85c0f5f7d18e30b32c62' ]; then echo pylock.audio.toml hash mismatch: $(sha256sum /vllm-workspace/pylock.audio.toml | cut -d ' ' -f 1); exit 1; fi
-              env -u UV_OVERRIDE uv pip install --system --no-deps -r /vllm-workspace/pylock.audio.toml
-              if [ $(uv pip freeze --system | sort | sha256sum | cut -d ' ' -f 1) != '11eb25eb251148d2fe1ebefbcfa32e06b377518a62e739796227b70d15f1c735' ]; then echo python environment hash mismatch: $(uv pip freeze --system | sort | sha256sum | cut -d ' ' -f 1); exit 1; fi
-              echo "Installing privatemode-stat-logger/privatemode_stat_logger.py"
-              install -D -m 644 /untrusted-vllm-patch/vllm-patch-privatemode-stat-logger-privatemode-stat-logger-py/privatemode_stat_logger.py /vllm-workspace/privatemode-stat-logger/privatemode_stat_logger.py
-              if [ $(sha256sum /vllm-workspace/privatemode-stat-logger/privatemode_stat_logger.py | cut -d ' ' -f 1) != '223a2337d47cf0e86d3e7ad55bbc9ce3cd5e41d10f611814373fe54d397bddc6' ]; then echo privatemode-stat-logger/privatemode_stat_logger.py hash mismatch: $(sha256sum /vllm-workspace/privatemode-stat-logger/privatemode_stat_logger.py | cut -d ' ' -f 1); exit 1; fi
-              echo "Installing privatemode-stat-logger/pyproject.toml"
-              install -D -m 644 /untrusted-vllm-patch/vllm-patch-privatemode-stat-logger-pyproject-toml/pyproject.toml /vllm-workspace/privatemode-stat-logger/pyproject.toml
-              if [ $(sha256sum /vllm-workspace/privatemode-stat-logger/pyproject.toml | cut -d ' ' -f 1) != '4c1a7b6fbfd6801445b3f9d3cc09953cd9af518ec997a319796a84e7278b6a21' ]; then echo privatemode-stat-logger/pyproject.toml hash mismatch: $(sha256sum /vllm-workspace/privatemode-stat-logger/pyproject.toml | cut -d ' ' -f 1); exit 1; fi
-              echo "Installing restrict-vllm-network.py"
-              install -D -m 644 /untrusted-vllm-patch/vllm-patch-restrict-vllm-network-py/restrict-vllm-network.py /vllm-workspace/restrict-vllm-network.py
-              if [ $(sha256sum /vllm-workspace/restrict-vllm-network.py | cut -d ' ' -f 1) != '266a0927ea919db3d1ae35e221cef2ee0701d051f2bbebb3be08fd385a7864a2' ]; then echo restrict-vllm-network.py hash mismatch: $(sha256sum /vllm-workspace/restrict-vllm-network.py | cut -d ' ' -f 1); exit 1; fi
-              echo "Installing torchcodec.patch"
-              install -D -m 644 /untrusted-vllm-patch/vllm-patch-torchcodec-patch/torchcodec.patch /vllm-workspace/torchcodec.patch
-              if [ $(sha256sum /vllm-workspace/torchcodec.patch | cut -d ' ' -f 1) != 'c051868d0502a2df03b69a56590a516dff7709b869e46ab2c649e47b7094b794' ]; then echo torchcodec.patch hash mismatch: $(sha256sum /vllm-workspace/torchcodec.patch | cut -d ' ' -f 1); exit 1; fi
-              patch --batch --fuzz=0 -p1 -d /usr/local/lib/python3.12/dist-packages < /vllm-workspace/torchcodec.patch
-              echo "Installing repetition_detection_cap.patch"
-              install -D -m 644 /untrusted-vllm-patch/vllm-patch-repetition-detection-cap-patch/repetition_detection_cap.patch /vllm-workspace/repetition_detection_cap.patch
-              if [ $(sha256sum /vllm-workspace/repetition_detection_cap.patch | cut -d ' ' -f 1) != 'ee8df3f07bc6da6ea1c178f8c85aea9723b807eeb826886a7db0519953345ea4' ]; then echo repetition_detection_cap.patch hash mismatch: $(sha256sum /vllm-workspace/repetition_detection_cap.patch | cut -d ' ' -f 1); exit 1; fi
-              patch --batch --fuzz=0 -p1 -d /usr/local/lib/python3.12/dist-packages < /vllm-workspace/repetition_detection_cap.patch
-              echo "Installing anthropic_usage_stream.patch"
-              install -D -m 644 /untrusted-vllm-patch/vllm-patch-anthropic-usage-stream-patch/anthropic_usage_stream.patch /vllm-workspace/anthropic_usage_stream.patch
-              if [ $(sha256sum /vllm-workspace/anthropic_usage_stream.patch | cut -d ' ' -f 1) != '06105898fa8effe733857487d957de8098617d76e1ab3cc4b19fec86170cdfe6' ]; then echo anthropic_usage_stream.patch hash mismatch: $(sha256sum /vllm-workspace/anthropic_usage_stream.patch | cut -d ' ' -f 1); exit 1; fi
-              patch --batch --fuzz=0 -p1 -d /usr/local/lib/python3.12/dist-packages < /vllm-workspace/anthropic_usage_stream.patch
-              echo "Installing dump_input_anonymization.patch"
-              install -D -m 644 /untrusted-vllm-patch/vllm-patch-dump-input-anonymization-patch/dump_input_anonymization.patch /vllm-workspace/dump_input_anonymization.patch
-              if [ $(sha256sum /vllm-workspace/dump_input_anonymization.patch | cut -d ' ' -f 1) != '0570de23f063309ba7a7cab12dfb18d42c7d5876c16b77d46d9fd20bd9a41c0d' ]; then echo dump_input_anonymization.patch hash mismatch: $(sha256sum /vllm-workspace/dump_input_anonymization.patch | cut -d ' ' -f 1); exit 1; fi
-              patch --batch --fuzz=0 -p1 -d /usr/local/lib/python3.12/dist-packages < /vllm-workspace/dump_input_anonymization.patch
-              echo "Installing transcriptions_stream_usage.patch"
-              install -D -m 644 /untrusted-vllm-patch/vllm-patch-transcriptions-stream-usage-patch/transcriptions_stream_usage.patch /vllm-workspace/transcriptions_stream_usage.patch
-              if [ $(sha256sum /vllm-workspace/transcriptions_stream_usage.patch | cut -d ' ' -f 1) != '2c146fd3c9ee1636ab2fe650f941f6cbf987e258e34d73d2e8be094929a56009' ]; then echo transcriptions_stream_usage.patch hash mismatch: $(sha256sum /vllm-workspace/transcriptions_stream_usage.patch | cut -d ' ' -f 1); exit 1; fi
-              patch --batch --fuzz=0 -p1 -d /usr/local/lib/python3.12/dist-packages < /vllm-workspace/transcriptions_stream_usage.patch
-              echo "Installing cc_disable_uva.patch"
-              install -D -m 644 /untrusted-vllm-patch/vllm-patch-cc-disable-uva-patch/cc_disable_uva.patch /vllm-workspace/cc_disable_uva.patch
-              if [ $(sha256sum /vllm-workspace/cc_disable_uva.patch | cut -d ' ' -f 1) != 'c66c308dd302e9fa73ac50f1d58d8151853a2a8065ff54048d6185a14db5ff9e' ]; then echo cc_disable_uva.patch hash mismatch: $(sha256sum /vllm-workspace/cc_disable_uva.patch | cut -d ' ' -f 1); exit 1; fi
-              patch --batch --fuzz=0 -p1 -d /usr/local/lib/python3.12/dist-packages < /vllm-workspace/cc_disable_uva.patch
-              echo "Installing cc_staged_copies.patch"
-              install -D -m 644 /untrusted-vllm-patch/vllm-patch-cc-staged-copies-patch/cc_staged_copies.patch /vllm-workspace/cc_staged_copies.patch
-              if [ $(sha256sum /vllm-workspace/cc_staged_copies.patch | cut -d ' ' -f 1) != '8ba1a345f3de490172a33a7ce6c64f40bacdbe20e2b50e33ffd1e83248efae35' ]; then echo cc_staged_copies.patch hash mismatch: $(sha256sum /vllm-workspace/cc_staged_copies.patch | cut -d ' ' -f 1); exit 1; fi
-              patch --batch --fuzz=0 -p1 -d /usr/local/lib/python3.12/dist-packages < /vllm-workspace/cc_staged_copies.patch
-              # --no-build-isolation builds without a venv using setuptools.
-              # --offline verifies the declared dependencies are present without using network.
-              uv pip install --system --no-build-isolation --offline /vllm-workspace/privatemode-stat-logger
-              # Each model gets a separate UID for independent bootstrap and restarts.
-              vllm_uid=10001
-              python3 -I -S /vllm-workspace/restrict-vllm-network.py "$vllm_uid"
-              exec env HOME=/vllm-workspace setpriv --reuid="$vllm_uid" --regid="$vllm_uid" --clear-groups \
-                --bounding-set=-all --inh-caps=-all --ambient-caps=-all --no-new-privs \
-                vllm serve "$@"
-            - _
           args:
+            - serve
             - '/mnt/modelweights-whisper-large-v3-0'
             - '--host=127.0.0.1'
             - '--port=8000'
             - '--enable-prompt-tokens-details'
-            - '--allowed-media-domains=/'
             - '--mm-hasher-algorithm=sha256'
             - '--gpu-memory-utilization=0.1'
             - '--kv-cache-memory-bytes=15.0g'
@@ -2577,99 +1681,10 @@ spec:
               mountPropagation: HostToContainer
             - name: workload-start-marker
               mountPath: '/var/run/workload-marker'
-            - name: vllm-pylock
-              mountPath: /untrusted-pylock
-              readOnly: true
-            - name: vllm-patch-anthropic-usage-stream-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-anthropic-usage-stream-patch
-              readOnly: true
-            - name: vllm-patch-cc-disable-uva-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-cc-disable-uva-patch
-              readOnly: true
-            - name: vllm-patch-cc-staged-copies-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-cc-staged-copies-patch
-              readOnly: true
-            - name: vllm-patch-chat-template-glm-5-3-flash-jinja
-              mountPath: /untrusted-vllm-patch/vllm-patch-chat-template-glm-5-3-flash-jinja
-              readOnly: true
-            - name: vllm-patch-chat-template-glm-5-3-jinja
-              mountPath: /untrusted-vllm-patch/vllm-patch-chat-template-glm-5-3-jinja
-              readOnly: true
-            - name: vllm-patch-deepseek-logits-processor-py
-              mountPath: /untrusted-vllm-patch/vllm-patch-deepseek-logits-processor-py
-              readOnly: true
-            - name: vllm-patch-dump-input-anonymization-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-dump-input-anonymization-patch
-              readOnly: true
-            - name: vllm-patch-eager-nccl-groups-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-eager-nccl-groups-patch
-              readOnly: true
-            - name: vllm-patch-flashkda-prefill-workspace-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-flashkda-prefill-workspace-patch
-              readOnly: true
-            - name: vllm-patch-generation-config-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-generation-config-patch
-              readOnly: true
-            - name: vllm-patch-generation-config-voxtral-json
-              mountPath: /untrusted-vllm-patch/vllm-patch-generation-config-voxtral-json
-              readOnly: true
-            - name: vllm-patch-glm47-prompt-closes-reasoning-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-glm47-prompt-closes-reasoning-patch
-              readOnly: true
-            - name: vllm-patch-glm-logits-processor-py
-              mountPath: /untrusted-vllm-patch/vllm-patch-glm-logits-processor-py
-              readOnly: true
-            - name: vllm-patch-language-penalty-py
-              mountPath: /untrusted-vllm-patch/vllm-patch-language-penalty-py
-              readOnly: true
-            - name: vllm-patch-nixl-agent-config-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-nixl-agent-config-patch
-              readOnly: true
-            - name: vllm-patch-nixl-lease-fence-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-nixl-lease-fence-patch
-              readOnly: true
-            - name: vllm-patch-no-tools-tool-call-ban-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-no-tools-tool-call-ban-patch
-              readOnly: true
-            - name: vllm-patch-preload-gpt-oss-120b-tokenizer-sh
-              mountPath: /untrusted-vllm-patch/vllm-patch-preload-gpt-oss-120b-tokenizer-sh
-              readOnly: true
-            - name: vllm-patch-repetition-detection-cap-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-repetition-detection-cap-patch
-              readOnly: true
-            - name: vllm-patch-restrict-vllm-network-py
-              mountPath: /untrusted-vllm-patch/vllm-patch-restrict-vllm-network-py
-              readOnly: true
-            - name: vllm-patch-sitecustomize-py
-              mountPath: /untrusted-vllm-patch/vllm-patch-sitecustomize-py
-              readOnly: true
-            - name: vllm-patch-skip-special-tokens-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-skip-special-tokens-patch
-              readOnly: true
-            - name: vllm-patch-sparse-indexer-empty-chunk-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-sparse-indexer-empty-chunk-patch
-              readOnly: true
-            - name: vllm-patch-structured-output-json-separators-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-structured-output-json-separators-patch
-              readOnly: true
-            - name: vllm-patch-torchcodec-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-torchcodec-patch
-              readOnly: true
-            - name: vllm-patch-transcriptions-stream-usage-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-transcriptions-stream-usage-patch
-              readOnly: true
-            - name: vllm-patch-validate-transfer-events-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-validate-transfer-events-patch
-              readOnly: true
-            - name: vllm-patch-voxtral-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-voxtral-patch
-              readOnly: true
-            - name: vllm-patch-privatemode-stat-logger-privatemode-stat-logger-py
-              mountPath: /untrusted-vllm-patch/vllm-patch-privatemode-stat-logger-privatemode-stat-logger-py
-              readOnly: true
-            - name: vllm-patch-privatemode-stat-logger-pyproject-toml
-              mountPath: /untrusted-vllm-patch/vllm-patch-privatemode-stat-logger-pyproject-toml
-              readOnly: true
+            - name: vllm-workspace-0
+              mountPath: /vllm-workspace
+            - name: vllm-tmp-0
+              mountPath: /tmp
           resources:
             requests:
               cpu: "3"
@@ -2679,7 +1694,7 @@ spec:
               memory: 70Gi
               "nvidia.com/GH100_H100_PCIE": 1
         - name: inference-proxy-whisper-large-v3-0
-          image: ghcr.io/edgelesssys/privatemode/inference-proxy:v1.64.0@sha256:c806a33f7d340ffa9db53ba73ecca40c1d582b0d7e14474631903b1d83fdd07d
+          image: ghcr.io/edgelesssys/privatemode/inference-proxy:v1.65.0@sha256:95386432ffd2bce919459738beb6da6d13b7223f1a8e41b748ce60cf7d1fc66d
           ports:
             - containerPort: 8085
             - containerPort: 8185
@@ -2695,7 +1710,7 @@ spec:
             - '--workload-reachability-url=http://127.0.0.1:8000/v1/models'
             - '--workload-start-marker=/var/run/workload-marker/whisper-large-v3-0'
             - '--workload-metrics=http://127.0.0.1:8000/metrics'
-            - '--secret-svc-address=secret-service-internal.continuum-13d78c.svc.cluster.local'
+            - '--secret-svc-address=secret-service-internal.continuum-c26fa4.svc.cluster.local'
             - '--etcd-member-cert=/contrast/tls-config/certChain.pem'
             - '--etcd-member-key=/contrast/tls-config/key.pem'
             - '--etcd-ca=/contrast/tls-config/mesh-ca.pem'
@@ -2703,7 +1718,7 @@ spec:
             - '--identity-key-path=/var/run/secrets/identity/tls.key'
             - '--identity-ca-path=/var/run/secrets/identity/ca.crt'
             - '--workload-tasks=transcribe'
-            - '--usage-collector-endpoint=usage-collector.continuum-13d78c.svc.cluster.local:3000'
+            - '--usage-collector-endpoint=usage-collector.continuum-c26fa4.svc.cluster.local:3000'
             - '--otlp-traces-endpoint=continuum-infra-monitoring-alloy.continuum-infra.svc.cluster.local:4317'
             - '--trace-listen-port=4317'
           readinessProbe:
@@ -2728,8 +1743,9 @@ spec:
               mountPath: '/var/run/workload-marker'
               readOnly: true
         - name: workload-qwen3-embedding-4b-1
-          image: docker.io/vllm/vllm-openai:v0.32.0-x86_64-zstd@sha256:9aa9a68bd05030a676652ebd41221263748acd055ff9f0f223d4b9e710d98b67
+          image: ghcr.io/edgelesssys/vllm:nix@sha256:27184770d30a49634336c7eab7428902e6b89e3f5896422eb3b4b838830b36ff
           securityContext:
+            readOnlyRootFilesystem: true
             runAsUser: 0
             runAsGroup: 0
             allowPrivilegeEscalation: false
@@ -2772,14 +1788,22 @@ spec:
               value: "8"
             - name: VLLM_ENGINE_READY_TIMEOUT_S
               value: "2400"
-            - name: VLLM_MEDIA_URL_ALLOW_REDIRECTS
-              value: "0"
-            - name: PYTHONPATH
-              value: /vllm-workspace
+            - name: VLLM_MEDIA_CONNECTOR
+              value: locked
+            - name: VLLM_ALLOWED_IMAGE_FORMATS
+              value: PNG,JPEG,WEBP,GIF,TIFF,BMP,JPEG2000,AVIF,PPM,TGA,PCX
+            - name: PRIVATEMODE_START_MARKER
+              value: "/var/run/workload-marker/qwen3-embedding-4b-1"
+            - name: PRIVATEMODE_RESTRICT_NETWORK
+              value: "1"
+            - name: PRIVATEMODE_UID
+              value: "10002"
             - name: VLLM_ANTHROPIC_USAGE_STREAM_INTERVAL
               value: "20"
             - name: PRIVATEMODE_STAT_LOGGER_URL
               value: 'http://127.0.0.1:8286/SubmitStatsEvents'
+            - name: VLLM_PLUGINS
+              value: "privatemode_media_connector,privatemode_stat_logger"
             - name: OTEL_SERVICE_NAME
               value: 'vllm-qwen3-embedding-4b'
             - name: OTEL_EXPORTER_OTLP_TRACES_INSECURE
@@ -2788,63 +1812,12 @@ spec:
               value: "expandable_segments:True"
             - name: NVIDIA_VISIBLE_DEVICES
               value: "all"
-          command:
-            - /bin/bash
-            - -ec
-            - |
-              # Publish a fresh token for the inference-proxy restart detection.
-              cat /proc/sys/kernel/random/uuid > '/var/run/workload-marker/qwen3-embedding-4b-1.tmp'
-              mv '/var/run/workload-marker/qwen3-embedding-4b-1.tmp' '/var/run/workload-marker/qwen3-embedding-4b-1'
-              mkdir -p /vllm-workspace
-              echo "Installing privatemode-stat-logger/privatemode_stat_logger.py"
-              install -D -m 644 /untrusted-vllm-patch/vllm-patch-privatemode-stat-logger-privatemode-stat-logger-py/privatemode_stat_logger.py /vllm-workspace/privatemode-stat-logger/privatemode_stat_logger.py
-              if [ $(sha256sum /vllm-workspace/privatemode-stat-logger/privatemode_stat_logger.py | cut -d ' ' -f 1) != '223a2337d47cf0e86d3e7ad55bbc9ce3cd5e41d10f611814373fe54d397bddc6' ]; then echo privatemode-stat-logger/privatemode_stat_logger.py hash mismatch: $(sha256sum /vllm-workspace/privatemode-stat-logger/privatemode_stat_logger.py | cut -d ' ' -f 1); exit 1; fi
-              echo "Installing privatemode-stat-logger/pyproject.toml"
-              install -D -m 644 /untrusted-vllm-patch/vllm-patch-privatemode-stat-logger-pyproject-toml/pyproject.toml /vllm-workspace/privatemode-stat-logger/pyproject.toml
-              if [ $(sha256sum /vllm-workspace/privatemode-stat-logger/pyproject.toml | cut -d ' ' -f 1) != '4c1a7b6fbfd6801445b3f9d3cc09953cd9af518ec997a319796a84e7278b6a21' ]; then echo privatemode-stat-logger/pyproject.toml hash mismatch: $(sha256sum /vllm-workspace/privatemode-stat-logger/pyproject.toml | cut -d ' ' -f 1); exit 1; fi
-              echo "Installing restrict-vllm-network.py"
-              install -D -m 644 /untrusted-vllm-patch/vllm-patch-restrict-vllm-network-py/restrict-vllm-network.py /vllm-workspace/restrict-vllm-network.py
-              if [ $(sha256sum /vllm-workspace/restrict-vllm-network.py | cut -d ' ' -f 1) != '266a0927ea919db3d1ae35e221cef2ee0701d051f2bbebb3be08fd385a7864a2' ]; then echo restrict-vllm-network.py hash mismatch: $(sha256sum /vllm-workspace/restrict-vllm-network.py | cut -d ' ' -f 1); exit 1; fi
-              echo "Installing repetition_detection_cap.patch"
-              install -D -m 644 /untrusted-vllm-patch/vllm-patch-repetition-detection-cap-patch/repetition_detection_cap.patch /vllm-workspace/repetition_detection_cap.patch
-              if [ $(sha256sum /vllm-workspace/repetition_detection_cap.patch | cut -d ' ' -f 1) != 'ee8df3f07bc6da6ea1c178f8c85aea9723b807eeb826886a7db0519953345ea4' ]; then echo repetition_detection_cap.patch hash mismatch: $(sha256sum /vllm-workspace/repetition_detection_cap.patch | cut -d ' ' -f 1); exit 1; fi
-              patch --batch --fuzz=0 -p1 -d /usr/local/lib/python3.12/dist-packages < /vllm-workspace/repetition_detection_cap.patch
-              echo "Installing anthropic_usage_stream.patch"
-              install -D -m 644 /untrusted-vllm-patch/vllm-patch-anthropic-usage-stream-patch/anthropic_usage_stream.patch /vllm-workspace/anthropic_usage_stream.patch
-              if [ $(sha256sum /vllm-workspace/anthropic_usage_stream.patch | cut -d ' ' -f 1) != '06105898fa8effe733857487d957de8098617d76e1ab3cc4b19fec86170cdfe6' ]; then echo anthropic_usage_stream.patch hash mismatch: $(sha256sum /vllm-workspace/anthropic_usage_stream.patch | cut -d ' ' -f 1); exit 1; fi
-              patch --batch --fuzz=0 -p1 -d /usr/local/lib/python3.12/dist-packages < /vllm-workspace/anthropic_usage_stream.patch
-              echo "Installing dump_input_anonymization.patch"
-              install -D -m 644 /untrusted-vllm-patch/vllm-patch-dump-input-anonymization-patch/dump_input_anonymization.patch /vllm-workspace/dump_input_anonymization.patch
-              if [ $(sha256sum /vllm-workspace/dump_input_anonymization.patch | cut -d ' ' -f 1) != '0570de23f063309ba7a7cab12dfb18d42c7d5876c16b77d46d9fd20bd9a41c0d' ]; then echo dump_input_anonymization.patch hash mismatch: $(sha256sum /vllm-workspace/dump_input_anonymization.patch | cut -d ' ' -f 1); exit 1; fi
-              patch --batch --fuzz=0 -p1 -d /usr/local/lib/python3.12/dist-packages < /vllm-workspace/dump_input_anonymization.patch
-              echo "Installing transcriptions_stream_usage.patch"
-              install -D -m 644 /untrusted-vllm-patch/vllm-patch-transcriptions-stream-usage-patch/transcriptions_stream_usage.patch /vllm-workspace/transcriptions_stream_usage.patch
-              if [ $(sha256sum /vllm-workspace/transcriptions_stream_usage.patch | cut -d ' ' -f 1) != '2c146fd3c9ee1636ab2fe650f941f6cbf987e258e34d73d2e8be094929a56009' ]; then echo transcriptions_stream_usage.patch hash mismatch: $(sha256sum /vllm-workspace/transcriptions_stream_usage.patch | cut -d ' ' -f 1); exit 1; fi
-              patch --batch --fuzz=0 -p1 -d /usr/local/lib/python3.12/dist-packages < /vllm-workspace/transcriptions_stream_usage.patch
-              echo "Installing cc_disable_uva.patch"
-              install -D -m 644 /untrusted-vllm-patch/vllm-patch-cc-disable-uva-patch/cc_disable_uva.patch /vllm-workspace/cc_disable_uva.patch
-              if [ $(sha256sum /vllm-workspace/cc_disable_uva.patch | cut -d ' ' -f 1) != 'c66c308dd302e9fa73ac50f1d58d8151853a2a8065ff54048d6185a14db5ff9e' ]; then echo cc_disable_uva.patch hash mismatch: $(sha256sum /vllm-workspace/cc_disable_uva.patch | cut -d ' ' -f 1); exit 1; fi
-              patch --batch --fuzz=0 -p1 -d /usr/local/lib/python3.12/dist-packages < /vllm-workspace/cc_disable_uva.patch
-              echo "Installing cc_staged_copies.patch"
-              install -D -m 644 /untrusted-vllm-patch/vllm-patch-cc-staged-copies-patch/cc_staged_copies.patch /vllm-workspace/cc_staged_copies.patch
-              if [ $(sha256sum /vllm-workspace/cc_staged_copies.patch | cut -d ' ' -f 1) != '8ba1a345f3de490172a33a7ce6c64f40bacdbe20e2b50e33ffd1e83248efae35' ]; then echo cc_staged_copies.patch hash mismatch: $(sha256sum /vllm-workspace/cc_staged_copies.patch | cut -d ' ' -f 1); exit 1; fi
-              patch --batch --fuzz=0 -p1 -d /usr/local/lib/python3.12/dist-packages < /vllm-workspace/cc_staged_copies.patch
-              # --no-build-isolation builds without a venv using setuptools.
-              # --offline verifies the declared dependencies are present without using network.
-              uv pip install --system --no-build-isolation --offline /vllm-workspace/privatemode-stat-logger
-              # Each model gets a separate UID for independent bootstrap and restarts.
-              vllm_uid=10002
-              python3 -I -S /vllm-workspace/restrict-vllm-network.py "$vllm_uid"
-              exec env HOME=/vllm-workspace setpriv --reuid="$vllm_uid" --regid="$vllm_uid" --clear-groups \
-                --bounding-set=-all --inh-caps=-all --ambient-caps=-all --no-new-privs \
-                vllm serve "$@"
-            - _
           args:
+            - serve
             - '/mnt/modelweights-qwen3-embedding-4b-1'
             - '--host=127.0.0.1'
             - '--port=8001'
             - '--enable-prompt-tokens-details'
-            - '--allowed-media-domains=/'
             - '--mm-hasher-algorithm=sha256'
             - '--gpu-memory-utilization=0.1'
             - '--kv-cache-memory-bytes=6.4g'
@@ -2862,99 +1835,10 @@ spec:
               mountPropagation: HostToContainer
             - name: workload-start-marker
               mountPath: '/var/run/workload-marker'
-            - name: vllm-pylock
-              mountPath: /untrusted-pylock
-              readOnly: true
-            - name: vllm-patch-anthropic-usage-stream-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-anthropic-usage-stream-patch
-              readOnly: true
-            - name: vllm-patch-cc-disable-uva-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-cc-disable-uva-patch
-              readOnly: true
-            - name: vllm-patch-cc-staged-copies-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-cc-staged-copies-patch
-              readOnly: true
-            - name: vllm-patch-chat-template-glm-5-3-flash-jinja
-              mountPath: /untrusted-vllm-patch/vllm-patch-chat-template-glm-5-3-flash-jinja
-              readOnly: true
-            - name: vllm-patch-chat-template-glm-5-3-jinja
-              mountPath: /untrusted-vllm-patch/vllm-patch-chat-template-glm-5-3-jinja
-              readOnly: true
-            - name: vllm-patch-deepseek-logits-processor-py
-              mountPath: /untrusted-vllm-patch/vllm-patch-deepseek-logits-processor-py
-              readOnly: true
-            - name: vllm-patch-dump-input-anonymization-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-dump-input-anonymization-patch
-              readOnly: true
-            - name: vllm-patch-eager-nccl-groups-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-eager-nccl-groups-patch
-              readOnly: true
-            - name: vllm-patch-flashkda-prefill-workspace-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-flashkda-prefill-workspace-patch
-              readOnly: true
-            - name: vllm-patch-generation-config-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-generation-config-patch
-              readOnly: true
-            - name: vllm-patch-generation-config-voxtral-json
-              mountPath: /untrusted-vllm-patch/vllm-patch-generation-config-voxtral-json
-              readOnly: true
-            - name: vllm-patch-glm47-prompt-closes-reasoning-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-glm47-prompt-closes-reasoning-patch
-              readOnly: true
-            - name: vllm-patch-glm-logits-processor-py
-              mountPath: /untrusted-vllm-patch/vllm-patch-glm-logits-processor-py
-              readOnly: true
-            - name: vllm-patch-language-penalty-py
-              mountPath: /untrusted-vllm-patch/vllm-patch-language-penalty-py
-              readOnly: true
-            - name: vllm-patch-nixl-agent-config-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-nixl-agent-config-patch
-              readOnly: true
-            - name: vllm-patch-nixl-lease-fence-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-nixl-lease-fence-patch
-              readOnly: true
-            - name: vllm-patch-no-tools-tool-call-ban-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-no-tools-tool-call-ban-patch
-              readOnly: true
-            - name: vllm-patch-preload-gpt-oss-120b-tokenizer-sh
-              mountPath: /untrusted-vllm-patch/vllm-patch-preload-gpt-oss-120b-tokenizer-sh
-              readOnly: true
-            - name: vllm-patch-repetition-detection-cap-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-repetition-detection-cap-patch
-              readOnly: true
-            - name: vllm-patch-restrict-vllm-network-py
-              mountPath: /untrusted-vllm-patch/vllm-patch-restrict-vllm-network-py
-              readOnly: true
-            - name: vllm-patch-sitecustomize-py
-              mountPath: /untrusted-vllm-patch/vllm-patch-sitecustomize-py
-              readOnly: true
-            - name: vllm-patch-skip-special-tokens-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-skip-special-tokens-patch
-              readOnly: true
-            - name: vllm-patch-sparse-indexer-empty-chunk-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-sparse-indexer-empty-chunk-patch
-              readOnly: true
-            - name: vllm-patch-structured-output-json-separators-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-structured-output-json-separators-patch
-              readOnly: true
-            - name: vllm-patch-torchcodec-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-torchcodec-patch
-              readOnly: true
-            - name: vllm-patch-transcriptions-stream-usage-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-transcriptions-stream-usage-patch
-              readOnly: true
-            - name: vllm-patch-validate-transfer-events-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-validate-transfer-events-patch
-              readOnly: true
-            - name: vllm-patch-voxtral-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-voxtral-patch
-              readOnly: true
-            - name: vllm-patch-privatemode-stat-logger-privatemode-stat-logger-py
-              mountPath: /untrusted-vllm-patch/vllm-patch-privatemode-stat-logger-privatemode-stat-logger-py
-              readOnly: true
-            - name: vllm-patch-privatemode-stat-logger-pyproject-toml
-              mountPath: /untrusted-vllm-patch/vllm-patch-privatemode-stat-logger-pyproject-toml
-              readOnly: true
+            - name: vllm-workspace-1
+              mountPath: /vllm-workspace
+            - name: vllm-tmp-1
+              mountPath: /tmp
           resources:
             requests:
               cpu: "4"
@@ -2963,7 +1847,7 @@ spec:
               cpu: "4"
               memory: 24Gi
         - name: inference-proxy-qwen3-embedding-4b-1
-          image: ghcr.io/edgelesssys/privatemode/inference-proxy:v1.64.0@sha256:c806a33f7d340ffa9db53ba73ecca40c1d582b0d7e14474631903b1d83fdd07d
+          image: ghcr.io/edgelesssys/privatemode/inference-proxy:v1.65.0@sha256:95386432ffd2bce919459738beb6da6d13b7223f1a8e41b748ce60cf7d1fc66d
           ports:
             - containerPort: 8086
             - containerPort: 8186
@@ -2979,7 +1863,7 @@ spec:
             - '--workload-reachability-url=http://127.0.0.1:8001/v1/models'
             - '--workload-start-marker=/var/run/workload-marker/qwen3-embedding-4b-1'
             - '--workload-metrics=http://127.0.0.1:8001/metrics'
-            - '--secret-svc-address=secret-service-internal.continuum-13d78c.svc.cluster.local'
+            - '--secret-svc-address=secret-service-internal.continuum-c26fa4.svc.cluster.local'
             - '--etcd-member-cert=/contrast/tls-config/certChain.pem'
             - '--etcd-member-key=/contrast/tls-config/key.pem'
             - '--etcd-ca=/contrast/tls-config/mesh-ca.pem'
@@ -2987,7 +1871,7 @@ spec:
             - '--identity-key-path=/var/run/secrets/identity/tls.key'
             - '--identity-ca-path=/var/run/secrets/identity/ca.crt'
             - '--workload-tasks=embed'
-            - '--usage-collector-endpoint=usage-collector.continuum-13d78c.svc.cluster.local:3000'
+            - '--usage-collector-endpoint=usage-collector.continuum-c26fa4.svc.cluster.local:3000'
             - '--otlp-traces-endpoint=continuum-infra-monitoring-alloy.continuum-infra.svc.cluster.local:4317'
             - '--trace-listen-port=4318'
           readinessProbe:
@@ -3012,8 +1896,9 @@ spec:
               mountPath: '/var/run/workload-marker'
               readOnly: true
         - name: workload-voxtral-mini-3b-2
-          image: docker.io/vllm/vllm-openai:v0.32.0-x86_64-zstd@sha256:9aa9a68bd05030a676652ebd41221263748acd055ff9f0f223d4b9e710d98b67
+          image: ghcr.io/edgelesssys/vllm:nix@sha256:27184770d30a49634336c7eab7428902e6b89e3f5896422eb3b4b838830b36ff
           securityContext:
+            readOnlyRootFilesystem: true
             runAsUser: 0
             runAsGroup: 0
             allowPrivilegeEscalation: false
@@ -3056,14 +1941,22 @@ spec:
               value: "8"
             - name: VLLM_ENGINE_READY_TIMEOUT_S
               value: "2400"
-            - name: VLLM_MEDIA_URL_ALLOW_REDIRECTS
-              value: "0"
-            - name: PYTHONPATH
-              value: /vllm-workspace
+            - name: VLLM_MEDIA_CONNECTOR
+              value: locked
+            - name: VLLM_ALLOWED_IMAGE_FORMATS
+              value: PNG,JPEG,WEBP,GIF,TIFF,BMP,JPEG2000,AVIF,PPM,TGA,PCX
+            - name: PRIVATEMODE_START_MARKER
+              value: "/var/run/workload-marker/voxtral-mini-3b-2"
+            - name: PRIVATEMODE_RESTRICT_NETWORK
+              value: "1"
+            - name: PRIVATEMODE_UID
+              value: "10003"
             - name: VLLM_ANTHROPIC_USAGE_STREAM_INTERVAL
               value: "20"
             - name: PRIVATEMODE_STAT_LOGGER_URL
               value: 'http://127.0.0.1:8287/SubmitStatsEvents'
+            - name: VLLM_PLUGINS
+              value: "privatemode_media_connector,privatemode_stat_logger"
             - name: VLLM_MAX_AUDIO_DECODE_BYTES
               value: "1073741824"
             - name: OTEL_SERVICE_NAME
@@ -3074,82 +1967,12 @@ spec:
               value: "expandable_segments:True"
             - name: NVIDIA_VISIBLE_DEVICES
               value: "all"
-          command:
-            - /bin/bash
-            - -ec
-            - |
-              # Publish a fresh token for the inference-proxy restart detection.
-              cat /proc/sys/kernel/random/uuid > '/var/run/workload-marker/voxtral-mini-3b-2.tmp'
-              mv '/var/run/workload-marker/voxtral-mini-3b-2.tmp' '/var/run/workload-marker/voxtral-mini-3b-2'
-              mkdir -p /vllm-workspace
-              cp /untrusted-pylock/pylock.audio.toml /vllm-workspace/pylock.audio.toml
-              if [ $(sha256sum /vllm-workspace/pylock.audio.toml | cut -d ' ' -f 1) != '9d0483120cc01b8b7e000cb77454932ff1c766230c1a85c0f5f7d18e30b32c62' ]; then echo pylock.audio.toml hash mismatch: $(sha256sum /vllm-workspace/pylock.audio.toml | cut -d ' ' -f 1); exit 1; fi
-              env -u UV_OVERRIDE uv pip install --system --no-deps -r /vllm-workspace/pylock.audio.toml
-              if [ $(uv pip freeze --system | sort | sha256sum | cut -d ' ' -f 1) != '11eb25eb251148d2fe1ebefbcfa32e06b377518a62e739796227b70d15f1c735' ]; then echo python environment hash mismatch: $(uv pip freeze --system | sort | sha256sum | cut -d ' ' -f 1); exit 1; fi
-              echo "Installing privatemode-stat-logger/privatemode_stat_logger.py"
-              install -D -m 644 /untrusted-vllm-patch/vllm-patch-privatemode-stat-logger-privatemode-stat-logger-py/privatemode_stat_logger.py /vllm-workspace/privatemode-stat-logger/privatemode_stat_logger.py
-              if [ $(sha256sum /vllm-workspace/privatemode-stat-logger/privatemode_stat_logger.py | cut -d ' ' -f 1) != '223a2337d47cf0e86d3e7ad55bbc9ce3cd5e41d10f611814373fe54d397bddc6' ]; then echo privatemode-stat-logger/privatemode_stat_logger.py hash mismatch: $(sha256sum /vllm-workspace/privatemode-stat-logger/privatemode_stat_logger.py | cut -d ' ' -f 1); exit 1; fi
-              echo "Installing privatemode-stat-logger/pyproject.toml"
-              install -D -m 644 /untrusted-vllm-patch/vllm-patch-privatemode-stat-logger-pyproject-toml/pyproject.toml /vllm-workspace/privatemode-stat-logger/pyproject.toml
-              if [ $(sha256sum /vllm-workspace/privatemode-stat-logger/pyproject.toml | cut -d ' ' -f 1) != '4c1a7b6fbfd6801445b3f9d3cc09953cd9af518ec997a319796a84e7278b6a21' ]; then echo privatemode-stat-logger/pyproject.toml hash mismatch: $(sha256sum /vllm-workspace/privatemode-stat-logger/pyproject.toml | cut -d ' ' -f 1); exit 1; fi
-              echo "Installing restrict-vllm-network.py"
-              install -D -m 644 /untrusted-vllm-patch/vllm-patch-restrict-vllm-network-py/restrict-vllm-network.py /vllm-workspace/restrict-vllm-network.py
-              if [ $(sha256sum /vllm-workspace/restrict-vllm-network.py | cut -d ' ' -f 1) != '266a0927ea919db3d1ae35e221cef2ee0701d051f2bbebb3be08fd385a7864a2' ]; then echo restrict-vllm-network.py hash mismatch: $(sha256sum /vllm-workspace/restrict-vllm-network.py | cut -d ' ' -f 1); exit 1; fi
-              echo "Installing generation_config_voxtral.json"
-              install -D -m 644 /untrusted-vllm-patch/vllm-patch-generation-config-voxtral-json/generation_config_voxtral.json /vllm-workspace/generation_config.json
-              if [ $(sha256sum /vllm-workspace/generation_config.json | cut -d ' ' -f 1) != 'c8297823ed0e642d9932ca2ef1cdc0fa174563a3396c687852c1c377b60a18fd' ]; then echo generation_config_voxtral.json hash mismatch: $(sha256sum /vllm-workspace/generation_config.json | cut -d ' ' -f 1); exit 1; fi
-              echo "Installing torchcodec.patch"
-              install -D -m 644 /untrusted-vllm-patch/vllm-patch-torchcodec-patch/torchcodec.patch /vllm-workspace/torchcodec.patch
-              if [ $(sha256sum /vllm-workspace/torchcodec.patch | cut -d ' ' -f 1) != 'c051868d0502a2df03b69a56590a516dff7709b869e46ab2c649e47b7094b794' ]; then echo torchcodec.patch hash mismatch: $(sha256sum /vllm-workspace/torchcodec.patch | cut -d ' ' -f 1); exit 1; fi
-              patch --batch --fuzz=0 -p1 -d /usr/local/lib/python3.12/dist-packages < /vllm-workspace/torchcodec.patch
-              echo "Installing voxtral.patch"
-              install -D -m 644 /untrusted-vllm-patch/vllm-patch-voxtral-patch/voxtral.patch /vllm-workspace/voxtral.patch
-              if [ $(sha256sum /vllm-workspace/voxtral.patch | cut -d ' ' -f 1) != 'e4fb5e0dcb0f0abb9129ee3eec186dc02dbc9af4066f8234835e9ca76a36aa00' ]; then echo voxtral.patch hash mismatch: $(sha256sum /vllm-workspace/voxtral.patch | cut -d ' ' -f 1); exit 1; fi
-              patch --batch --fuzz=0 -p1 -d /usr/local/lib/python3.12/dist-packages < /vllm-workspace/voxtral.patch
-              echo "Installing generation_config.patch"
-              install -D -m 644 /untrusted-vllm-patch/vllm-patch-generation-config-patch/generation_config.patch /vllm-workspace/generation_config.patch
-              if [ $(sha256sum /vllm-workspace/generation_config.patch | cut -d ' ' -f 1) != '0a23b7449bfa214370880e825fbfd3f66f5e3d4a31b9a898290fcaf6f34b52c0' ]; then echo generation_config.patch hash mismatch: $(sha256sum /vllm-workspace/generation_config.patch | cut -d ' ' -f 1); exit 1; fi
-              patch --batch --fuzz=0 -p1 -d /usr/local/lib/python3.12/dist-packages < /vllm-workspace/generation_config.patch
-              echo "Installing repetition_detection_cap.patch"
-              install -D -m 644 /untrusted-vllm-patch/vllm-patch-repetition-detection-cap-patch/repetition_detection_cap.patch /vllm-workspace/repetition_detection_cap.patch
-              if [ $(sha256sum /vllm-workspace/repetition_detection_cap.patch | cut -d ' ' -f 1) != 'ee8df3f07bc6da6ea1c178f8c85aea9723b807eeb826886a7db0519953345ea4' ]; then echo repetition_detection_cap.patch hash mismatch: $(sha256sum /vllm-workspace/repetition_detection_cap.patch | cut -d ' ' -f 1); exit 1; fi
-              patch --batch --fuzz=0 -p1 -d /usr/local/lib/python3.12/dist-packages < /vllm-workspace/repetition_detection_cap.patch
-              echo "Installing anthropic_usage_stream.patch"
-              install -D -m 644 /untrusted-vllm-patch/vllm-patch-anthropic-usage-stream-patch/anthropic_usage_stream.patch /vllm-workspace/anthropic_usage_stream.patch
-              if [ $(sha256sum /vllm-workspace/anthropic_usage_stream.patch | cut -d ' ' -f 1) != '06105898fa8effe733857487d957de8098617d76e1ab3cc4b19fec86170cdfe6' ]; then echo anthropic_usage_stream.patch hash mismatch: $(sha256sum /vllm-workspace/anthropic_usage_stream.patch | cut -d ' ' -f 1); exit 1; fi
-              patch --batch --fuzz=0 -p1 -d /usr/local/lib/python3.12/dist-packages < /vllm-workspace/anthropic_usage_stream.patch
-              echo "Installing dump_input_anonymization.patch"
-              install -D -m 644 /untrusted-vllm-patch/vllm-patch-dump-input-anonymization-patch/dump_input_anonymization.patch /vllm-workspace/dump_input_anonymization.patch
-              if [ $(sha256sum /vllm-workspace/dump_input_anonymization.patch | cut -d ' ' -f 1) != '0570de23f063309ba7a7cab12dfb18d42c7d5876c16b77d46d9fd20bd9a41c0d' ]; then echo dump_input_anonymization.patch hash mismatch: $(sha256sum /vllm-workspace/dump_input_anonymization.patch | cut -d ' ' -f 1); exit 1; fi
-              patch --batch --fuzz=0 -p1 -d /usr/local/lib/python3.12/dist-packages < /vllm-workspace/dump_input_anonymization.patch
-              echo "Installing transcriptions_stream_usage.patch"
-              install -D -m 644 /untrusted-vllm-patch/vllm-patch-transcriptions-stream-usage-patch/transcriptions_stream_usage.patch /vllm-workspace/transcriptions_stream_usage.patch
-              if [ $(sha256sum /vllm-workspace/transcriptions_stream_usage.patch | cut -d ' ' -f 1) != '2c146fd3c9ee1636ab2fe650f941f6cbf987e258e34d73d2e8be094929a56009' ]; then echo transcriptions_stream_usage.patch hash mismatch: $(sha256sum /vllm-workspace/transcriptions_stream_usage.patch | cut -d ' ' -f 1); exit 1; fi
-              patch --batch --fuzz=0 -p1 -d /usr/local/lib/python3.12/dist-packages < /vllm-workspace/transcriptions_stream_usage.patch
-              echo "Installing cc_disable_uva.patch"
-              install -D -m 644 /untrusted-vllm-patch/vllm-patch-cc-disable-uva-patch/cc_disable_uva.patch /vllm-workspace/cc_disable_uva.patch
-              if [ $(sha256sum /vllm-workspace/cc_disable_uva.patch | cut -d ' ' -f 1) != 'c66c308dd302e9fa73ac50f1d58d8151853a2a8065ff54048d6185a14db5ff9e' ]; then echo cc_disable_uva.patch hash mismatch: $(sha256sum /vllm-workspace/cc_disable_uva.patch | cut -d ' ' -f 1); exit 1; fi
-              patch --batch --fuzz=0 -p1 -d /usr/local/lib/python3.12/dist-packages < /vllm-workspace/cc_disable_uva.patch
-              echo "Installing cc_staged_copies.patch"
-              install -D -m 644 /untrusted-vllm-patch/vllm-patch-cc-staged-copies-patch/cc_staged_copies.patch /vllm-workspace/cc_staged_copies.patch
-              if [ $(sha256sum /vllm-workspace/cc_staged_copies.patch | cut -d ' ' -f 1) != '8ba1a345f3de490172a33a7ce6c64f40bacdbe20e2b50e33ffd1e83248efae35' ]; then echo cc_staged_copies.patch hash mismatch: $(sha256sum /vllm-workspace/cc_staged_copies.patch | cut -d ' ' -f 1); exit 1; fi
-              patch --batch --fuzz=0 -p1 -d /usr/local/lib/python3.12/dist-packages < /vllm-workspace/cc_staged_copies.patch
-              # --no-build-isolation builds without a venv using setuptools.
-              # --offline verifies the declared dependencies are present without using network.
-              uv pip install --system --no-build-isolation --offline /vllm-workspace/privatemode-stat-logger
-              # Each model gets a separate UID for independent bootstrap and restarts.
-              vllm_uid=10003
-              python3 -I -S /vllm-workspace/restrict-vllm-network.py "$vllm_uid"
-              exec env HOME=/vllm-workspace setpriv --reuid="$vllm_uid" --regid="$vllm_uid" --clear-groups \
-                --bounding-set=-all --inh-caps=-all --ambient-caps=-all --no-new-privs \
-                vllm serve "$@"
-            - _
           args:
+            - serve
             - '/mnt/modelweights-voxtral-mini-3b-2'
             - '--host=127.0.0.1'
             - '--port=8002'
             - '--enable-prompt-tokens-details'
-            - '--allowed-media-domains=/'
             - '--mm-hasher-algorithm=sha256'
             - '--gpu-memory-utilization=0.1'
             - '--kv-cache-memory-bytes=29g'
@@ -3157,7 +1980,7 @@ spec:
             - '--enable-auto-tool-choice'
             - '--tool-call-parser'
             - 'mistral'
-            - '--generation-config=/vllm-workspace/'
+            - '--generation-config=/usr/share/vllm/assets/generation_config_voxtral/'
             - '--no-enable-prefix-caching'
             - '--tokenizer-mode'
             - 'mistral'
@@ -3170,99 +1993,10 @@ spec:
               mountPropagation: HostToContainer
             - name: workload-start-marker
               mountPath: '/var/run/workload-marker'
-            - name: vllm-pylock
-              mountPath: /untrusted-pylock
-              readOnly: true
-            - name: vllm-patch-anthropic-usage-stream-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-anthropic-usage-stream-patch
-              readOnly: true
-            - name: vllm-patch-cc-disable-uva-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-cc-disable-uva-patch
-              readOnly: true
-            - name: vllm-patch-cc-staged-copies-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-cc-staged-copies-patch
-              readOnly: true
-            - name: vllm-patch-chat-template-glm-5-3-flash-jinja
-              mountPath: /untrusted-vllm-patch/vllm-patch-chat-template-glm-5-3-flash-jinja
-              readOnly: true
-            - name: vllm-patch-chat-template-glm-5-3-jinja
-              mountPath: /untrusted-vllm-patch/vllm-patch-chat-template-glm-5-3-jinja
-              readOnly: true
-            - name: vllm-patch-deepseek-logits-processor-py
-              mountPath: /untrusted-vllm-patch/vllm-patch-deepseek-logits-processor-py
-              readOnly: true
-            - name: vllm-patch-dump-input-anonymization-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-dump-input-anonymization-patch
-              readOnly: true
-            - name: vllm-patch-eager-nccl-groups-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-eager-nccl-groups-patch
-              readOnly: true
-            - name: vllm-patch-flashkda-prefill-workspace-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-flashkda-prefill-workspace-patch
-              readOnly: true
-            - name: vllm-patch-generation-config-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-generation-config-patch
-              readOnly: true
-            - name: vllm-patch-generation-config-voxtral-json
-              mountPath: /untrusted-vllm-patch/vllm-patch-generation-config-voxtral-json
-              readOnly: true
-            - name: vllm-patch-glm47-prompt-closes-reasoning-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-glm47-prompt-closes-reasoning-patch
-              readOnly: true
-            - name: vllm-patch-glm-logits-processor-py
-              mountPath: /untrusted-vllm-patch/vllm-patch-glm-logits-processor-py
-              readOnly: true
-            - name: vllm-patch-language-penalty-py
-              mountPath: /untrusted-vllm-patch/vllm-patch-language-penalty-py
-              readOnly: true
-            - name: vllm-patch-nixl-agent-config-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-nixl-agent-config-patch
-              readOnly: true
-            - name: vllm-patch-nixl-lease-fence-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-nixl-lease-fence-patch
-              readOnly: true
-            - name: vllm-patch-no-tools-tool-call-ban-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-no-tools-tool-call-ban-patch
-              readOnly: true
-            - name: vllm-patch-preload-gpt-oss-120b-tokenizer-sh
-              mountPath: /untrusted-vllm-patch/vllm-patch-preload-gpt-oss-120b-tokenizer-sh
-              readOnly: true
-            - name: vllm-patch-repetition-detection-cap-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-repetition-detection-cap-patch
-              readOnly: true
-            - name: vllm-patch-restrict-vllm-network-py
-              mountPath: /untrusted-vllm-patch/vllm-patch-restrict-vllm-network-py
-              readOnly: true
-            - name: vllm-patch-sitecustomize-py
-              mountPath: /untrusted-vllm-patch/vllm-patch-sitecustomize-py
-              readOnly: true
-            - name: vllm-patch-skip-special-tokens-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-skip-special-tokens-patch
-              readOnly: true
-            - name: vllm-patch-sparse-indexer-empty-chunk-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-sparse-indexer-empty-chunk-patch
-              readOnly: true
-            - name: vllm-patch-structured-output-json-separators-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-structured-output-json-separators-patch
-              readOnly: true
-            - name: vllm-patch-torchcodec-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-torchcodec-patch
-              readOnly: true
-            - name: vllm-patch-transcriptions-stream-usage-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-transcriptions-stream-usage-patch
-              readOnly: true
-            - name: vllm-patch-validate-transfer-events-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-validate-transfer-events-patch
-              readOnly: true
-            - name: vllm-patch-voxtral-patch
-              mountPath: /untrusted-vllm-patch/vllm-patch-voxtral-patch
-              readOnly: true
-            - name: vllm-patch-privatemode-stat-logger-privatemode-stat-logger-py
-              mountPath: /untrusted-vllm-patch/vllm-patch-privatemode-stat-logger-privatemode-stat-logger-py
-              readOnly: true
-            - name: vllm-patch-privatemode-stat-logger-pyproject-toml
-              mountPath: /untrusted-vllm-patch/vllm-patch-privatemode-stat-logger-pyproject-toml
-              readOnly: true
+            - name: vllm-workspace-2
+              mountPath: /vllm-workspace
+            - name: vllm-tmp-2
+              mountPath: /tmp
           resources:
             requests:
               cpu: "4"
@@ -3271,7 +2005,7 @@ spec:
               cpu: "4"
               memory: 30Gi
         - name: inference-proxy-voxtral-mini-3b-2
-          image: ghcr.io/edgelesssys/privatemode/inference-proxy:v1.64.0@sha256:c806a33f7d340ffa9db53ba73ecca40c1d582b0d7e14474631903b1d83fdd07d
+          image: ghcr.io/edgelesssys/privatemode/inference-proxy:v1.65.0@sha256:95386432ffd2bce919459738beb6da6d13b7223f1a8e41b748ce60cf7d1fc66d
           ports:
             - containerPort: 8087
             - containerPort: 8187
@@ -3287,7 +2021,7 @@ spec:
             - '--workload-reachability-url=http://127.0.0.1:8002/v1/models'
             - '--workload-start-marker=/var/run/workload-marker/voxtral-mini-3b-2'
             - '--workload-metrics=http://127.0.0.1:8002/metrics'
-            - '--secret-svc-address=secret-service-internal.continuum-13d78c.svc.cluster.local'
+            - '--secret-svc-address=secret-service-internal.continuum-c26fa4.svc.cluster.local'
             - '--etcd-member-cert=/contrast/tls-config/certChain.pem'
             - '--etcd-member-key=/contrast/tls-config/key.pem'
             - '--etcd-ca=/contrast/tls-config/mesh-ca.pem'
@@ -3295,7 +2029,7 @@ spec:
             - '--identity-key-path=/var/run/secrets/identity/tls.key'
             - '--identity-ca-path=/var/run/secrets/identity/ca.crt'
             - '--workload-tasks=transcribe'
-            - '--usage-collector-endpoint=usage-collector.continuum-13d78c.svc.cluster.local:3000'
+            - '--usage-collector-endpoint=usage-collector.continuum-c26fa4.svc.cluster.local:3000'
             - '--otlp-traces-endpoint=continuum-infra-monitoring-alloy.continuum-infra.svc.cluster.local:4317'
             - '--trace-listen-port=4319'
           readinessProbe:
@@ -3352,99 +2086,24 @@ spec:
         - emptyDir:
             medium: Memory
           name: workload-start-marker
-        - name: vllm-pylock
-          configMap:
-            name: vllm-pylock
-        - name: vllm-patch-anthropic-usage-stream-patch
-          configMap:
-            name: vllm-patch-anthropic-usage-stream-patch
-        - name: vllm-patch-cc-disable-uva-patch
-          configMap:
-            name: vllm-patch-cc-disable-uva-patch
-        - name: vllm-patch-cc-staged-copies-patch
-          configMap:
-            name: vllm-patch-cc-staged-copies-patch
-        - name: vllm-patch-chat-template-glm-5-3-flash-jinja
-          configMap:
-            name: vllm-patch-chat-template-glm-5-3-flash-jinja
-        - name: vllm-patch-chat-template-glm-5-3-jinja
-          configMap:
-            name: vllm-patch-chat-template-glm-5-3-jinja
-        - name: vllm-patch-deepseek-logits-processor-py
-          configMap:
-            name: vllm-patch-deepseek-logits-processor-py
-        - name: vllm-patch-dump-input-anonymization-patch
-          configMap:
-            name: vllm-patch-dump-input-anonymization-patch
-        - name: vllm-patch-eager-nccl-groups-patch
-          configMap:
-            name: vllm-patch-eager-nccl-groups-patch
-        - name: vllm-patch-flashkda-prefill-workspace-patch
-          configMap:
-            name: vllm-patch-flashkda-prefill-workspace-patch
-        - name: vllm-patch-generation-config-patch
-          configMap:
-            name: vllm-patch-generation-config-patch
-        - name: vllm-patch-generation-config-voxtral-json
-          configMap:
-            name: vllm-patch-generation-config-voxtral-json
-        - name: vllm-patch-glm47-prompt-closes-reasoning-patch
-          configMap:
-            name: vllm-patch-glm47-prompt-closes-reasoning-patch
-        - name: vllm-patch-glm-logits-processor-py
-          configMap:
-            name: vllm-patch-glm-logits-processor-py
-        - name: vllm-patch-language-penalty-py
-          configMap:
-            name: vllm-patch-language-penalty-py
-        - name: vllm-patch-nixl-agent-config-patch
-          configMap:
-            name: vllm-patch-nixl-agent-config-patch
-        - name: vllm-patch-nixl-lease-fence-patch
-          configMap:
-            name: vllm-patch-nixl-lease-fence-patch
-        - name: vllm-patch-no-tools-tool-call-ban-patch
-          configMap:
-            name: vllm-patch-no-tools-tool-call-ban-patch
-        - name: vllm-patch-preload-gpt-oss-120b-tokenizer-sh
-          configMap:
-            name: vllm-patch-preload-gpt-oss-120b-tokenizer-sh
-        - name: vllm-patch-repetition-detection-cap-patch
-          configMap:
-            name: vllm-patch-repetition-detection-cap-patch
-        - name: vllm-patch-restrict-vllm-network-py
-          configMap:
-            name: vllm-patch-restrict-vllm-network-py
-        - name: vllm-patch-sitecustomize-py
-          configMap:
-            name: vllm-patch-sitecustomize-py
-        - name: vllm-patch-skip-special-tokens-patch
-          configMap:
-            name: vllm-patch-skip-special-tokens-patch
-        - name: vllm-patch-sparse-indexer-empty-chunk-patch
-          configMap:
-            name: vllm-patch-sparse-indexer-empty-chunk-patch
-        - name: vllm-patch-structured-output-json-separators-patch
-          configMap:
-            name: vllm-patch-structured-output-json-separators-patch
-        - name: vllm-patch-torchcodec-patch
-          configMap:
-            name: vllm-patch-torchcodec-patch
-        - name: vllm-patch-transcriptions-stream-usage-patch
-          configMap:
-            name: vllm-patch-transcriptions-stream-usage-patch
-        - name: vllm-patch-validate-transfer-events-patch
-          configMap:
-            name: vllm-patch-validate-transfer-events-patch
-        - name: vllm-patch-voxtral-patch
-          configMap:
-            name: vllm-patch-voxtral-patch
-        - name: vllm-patch-privatemode-stat-logger-privatemode-stat-logger-py
-          configMap:
-            name: vllm-patch-privatemode-stat-logger-privatemode-stat-logger-py
-        - name: vllm-patch-privatemode-stat-logger-pyproject-toml
-          configMap:
-            name: vllm-patch-privatemode-stat-logger-pyproject-toml
+        - name: vllm-workspace-0
+          emptyDir:
+            medium: Memory
+        - name: vllm-tmp-0
+          emptyDir:
+            medium: Memory
+        - name: vllm-workspace-1
+          emptyDir:
+            medium: Memory
+        - name: vllm-tmp-1
+          emptyDir:
+            medium: Memory
+        - name: vllm-workspace-2
+          emptyDir:
+            medium: Memory
+        - name: vllm-tmp-2
+          emptyDir:
+            medium: Memory
         - name: inference-proxy-whisper-large-v3-0-identity
           secret:
             secretName: inference-proxy-whisper-large-v3-0-identity-secret
@@ -3468,7 +2127,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: unstructured-api
-  namespace: continuum-13d78c
+  namespace: continuum-c26fa4
   labels:
     app: unstructured-api
 spec:
@@ -3480,7 +2139,7 @@ spec:
     metadata:
       labels:
         app: unstructured-api
-        app.kubernetes.io/instance: '13d78c'
+        app.kubernetes.io/instance: 'c26fa4'
         privatemode.edgeless.systems/environment: 'production'
         privatemode.edgeless.systems/delete-when: coordinator-recovered
         privatemode.edgeless.systems/workload: ""
@@ -3488,7 +2147,7 @@ spec:
       runtimeClassName: contrast-cc
       containers:
         - name: workload-unstructured-api
-          image: 'quay.io/unstructured-io/unstructured-api:0.1.16@sha256:fcd5230db2fbdf79ad8faeec8b6fff3cebf4cf30ccd79494bdba641bd62b2961'
+          image: 'ghcr.io/edgelesssys/privatemode/unstructured-api:v1.65.0@sha256:fb8555b83a30ad3620babcf2393dacf6d45815c8a0e4de2e767fed461de93ab8'
           env:
             - name: HOST
               value: '127.0.0.1'
@@ -3537,7 +2196,7 @@ spec:
             periodSeconds: 5
             timeoutSeconds: 3
         - name: inference-proxy-unstructured-api
-          image: ghcr.io/edgelesssys/privatemode/inference-proxy:v1.64.0@sha256:c806a33f7d340ffa9db53ba73ecca40c1d582b0d7e14474631903b1d83fdd07d
+          image: ghcr.io/edgelesssys/privatemode/inference-proxy:v1.65.0@sha256:95386432ffd2bce919459738beb6da6d13b7223f1a8e41b748ce60cf7d1fc66d
           ports:
             - containerPort: 8085
           args:
@@ -3548,14 +2207,14 @@ spec:
             - --workload-reachability-url=http://127.0.0.1:8000/healthcheck
             - --workload-start-marker=/var/run/workload-marker/unstructured-api
             - --workload-tasks=unstructured
-            - --secret-svc-address=secret-service-internal.continuum-13d78c.svc.cluster.local
+            - --secret-svc-address=secret-service-internal.continuum-c26fa4.svc.cluster.local
             - '--etcd-member-cert=/contrast/tls-config/certChain.pem'
             - '--etcd-member-key=/contrast/tls-config/key.pem'
             - '--etcd-ca=/contrast/tls-config/mesh-ca.pem'
             - '--identity-cert-path=/var/run/secrets/identity/tls.crt'
             - '--identity-key-path=/var/run/secrets/identity/tls.key'
             - '--identity-ca-path=/var/run/secrets/identity/ca.crt'
-            - '--usage-collector-endpoint=usage-collector.continuum-13d78c.svc.cluster.local:3000'
+            - '--usage-collector-endpoint=usage-collector.continuum-c26fa4.svc.cluster.local:3000'
           volumeMounts:
             - name: unstructured-api-identity
               mountPath: /var/run/secrets/identity
@@ -3590,17 +2249,17 @@ apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: coordinator
-  namespace: 'continuum-13d78c'
+  namespace: 'continuum-c26fa4'
   labels:
-    app.kubernetes.io/instance: '13d78c'
+    app.kubernetes.io/instance: 'c26fa4'
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
   name: coordinator
-  namespace: 'continuum-13d78c'
+  namespace: 'continuum-c26fa4'
   labels:
-    app.kubernetes.io/instance: '13d78c'
+    app.kubernetes.io/instance: 'c26fa4'
 rules:
   - apiGroups:
       - ""
@@ -3623,9 +2282,9 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
   name: coordinator
-  namespace: 'continuum-13d78c'
+  namespace: 'continuum-c26fa4'
   labels:
-    app.kubernetes.io/instance: '13d78c'
+    app.kubernetes.io/instance: 'c26fa4'
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
@@ -3633,15 +2292,15 @@ roleRef:
 subjects:
   - kind: ServiceAccount
     name: coordinator
-    namespace: "continuum-13d78c"
+    namespace: "continuum-c26fa4"
 ---
 apiVersion: v1
 kind: Service
 metadata:
   name: coordinator
-  namespace: 'continuum-13d78c'
+  namespace: 'continuum-c26fa4'
   labels:
-    app.kubernetes.io/instance: '13d78c'
+    app.kubernetes.io/instance: 'c26fa4'
 spec:
   ports:
     - name: userapi
@@ -3665,16 +2324,16 @@ spec:
     app.kubernetes.io/name: coordinator
     app.kubernetes.io/part-of: contrast
     contrast.edgeless.systems/pod-role: coordinator
-    app.kubernetes.io/instance: '13d78c'
+    app.kubernetes.io/instance: 'c26fa4'
   type: ClusterIP
 ---
 apiVersion: v1
 kind: Service
 metadata:
   name: coordinator-ready
-  namespace: 'continuum-13d78c'
+  namespace: 'continuum-c26fa4'
   labels:
-    app.kubernetes.io/instance: '13d78c'
+    app.kubernetes.io/instance: 'c26fa4'
 spec:
   ports:
     - name: userapi
@@ -3697,7 +2356,7 @@ spec:
     app.kubernetes.io/name: coordinator
     app.kubernetes.io/part-of: contrast
     contrast.edgeless.systems/pod-role: coordinator
-    app.kubernetes.io/instance: '13d78c'
+    app.kubernetes.io/instance: 'c26fa4'
   type: ClusterIP
 ---
 apiVersion: apps/v1
@@ -3708,9 +2367,9 @@ metadata:
     app.kubernetes.io/name: coordinator
     app.kubernetes.io/part-of: contrast
     app.kubernetes.io/version: 1.26.2
-    app.kubernetes.io/instance: '13d78c'
+    app.kubernetes.io/instance: 'c26fa4'
   name: coordinator
-  namespace: 'continuum-13d78c'
+  namespace: 'continuum-c26fa4'
 spec:
   persistentVolumeClaimRetentionPolicy:
     whenDeleted: Delete
@@ -3730,7 +2389,7 @@ spec:
         app.kubernetes.io/name: coordinator
         app.kubernetes.io/part-of: contrast
         contrast.edgeless.systems/pod-role: coordinator
-        app.kubernetes.io/instance: '13d78c'
+        app.kubernetes.io/instance: 'c26fa4'
         privatemode.edgeless.systems/environment: 'production'
     spec:
       affinity:

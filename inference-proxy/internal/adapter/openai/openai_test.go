@@ -601,8 +601,10 @@ func TestUsageExtraction(t *testing.T) {
 
 	for name, tc := range testCases {
 		t.Run(name, func(t *testing.T) {
+			responseTime := make(chan time.Time, 1)
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				w.Header().Set("Content-Type", tc.contentType)
+				responseTime <- time.Now()
 				_, _ = w.Write([]byte(tc.serverResponse))
 			}))
 			defer srv.Close()
@@ -630,6 +632,11 @@ func TestUsageExtraction(t *testing.T) {
 				report, ok := reporter.LatestReport()
 				return ok && report.Stats == tc.wantUsage
 			}, time.Second, 10*time.Millisecond)
+			report, ok := reporter.LatestReport()
+			require.True(t, ok)
+			require.Equal(t, "test-request-id", report.RequestID)
+			require.False(t, report.Timestamp.IsZero())
+			require.False(t, report.Timestamp.After(<-responseTime), "report time must record request arrival, not completion")
 		})
 	}
 }

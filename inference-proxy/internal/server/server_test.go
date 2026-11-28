@@ -134,7 +134,7 @@ func setup(b *testing.B, apiType, workloadEndpoint string, log *slog.Logger) (se
 	ocspFile := filepath.Join(b.TempDir(), "ocsp.json")
 	require.NoError(os.WriteFile(ocspFile, ocspStatus, 0o644))
 
-	adapters, err := adapter.New([]string{apiType}, []string{"generate"}, secrets, ocspFile, fw, &stubUsageReporter{}, log)
+	adapters, err := adapter.New([]string{apiType}, []string{"generate"}, secrets, ocspFile, fw, &stubUsageReporter{}, false, log)
 	require.NoError(err)
 
 	return secret, payload, New(adapters, nil, log)

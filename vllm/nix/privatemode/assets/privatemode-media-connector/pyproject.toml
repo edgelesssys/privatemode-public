@@ -1,0 +1,22 @@
+[build-system]
+# setuptools chosen because already in the image and the package is installed with
+# `--no-build-isolation`.
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "privatemode-media-connector"
+version = "0.1.0"
+description = "vLLM media connector accepting only base64 data: URLs carrying images"
+requires-python = ">=3.10"
+# Installed with --offline: the only dependency is vLLM itself, already in the image.
+dependencies = []
+
+[project.entry-points."vllm.general_plugins"]
+privatemode_media_connector = "privatemode_media_connector:register"
+
+[dependency-groups]
+dev = ["pytest", "pytest-asyncio"]
+
+[tool.setuptools]
+py-modules = ["privatemode_media_connector"]

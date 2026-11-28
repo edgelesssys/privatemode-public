@@ -74,6 +74,7 @@ func newRootCmd() *cobra.Command {
 	cmd.Flags().StringVar(&cfg.logLevel, logging.Flag, logging.DefaultFlagValue, logging.FlagInfo)
 	cmd.Flags().StringVar(&cfg.otlpEndpoint, tracing.EndpointFlag, "", tracing.EndpointFlagInfo)
 	cmd.Flags().StringVar(&cfg.traceListenPort, "trace-listen-port", "", "localhost port for forwarding workload OTLP/gRPC traces")
+	cmd.Flags().BoolVar(&cfg.enforceWatermarking, "enforce-watermarking", false, "reject requests that disable the workload's watermark and move sampling parameters into the watermark bounds")
 
 	must(cmd.MarkFlagRequired("workload-address"))
 	must(cmd.MarkFlagRequired("workload-reachability-url"))
@@ -118,6 +119,7 @@ type runConfig struct {
 	logLevel                string
 	otlpEndpoint            string
 	traceListenPort         string
+	enforceWatermarking     bool
 }
 
 func run(ctx context.Context, cfg runConfig, log *slog.Logger) error {
@@ -176,7 +178,7 @@ func run(ctx context.Context, cfg runConfig, log *slog.Logger) error {
 		return fmt.Errorf("creating usage reporter: %w", err)
 	}
 
-	adapters, err := adapter.New(cfg.adapterTypes, tasks, secrets, cfg.ocspStatusFile, forwarder, usageReporter, log)
+	adapters, err := adapter.New(cfg.adapterTypes, tasks, secrets, cfg.ocspStatusFile, forwarder, usageReporter, cfg.enforceWatermarking, log)
 	if err != nil {
 		return fmt.Errorf("creating adapters: %w", err)
 	}

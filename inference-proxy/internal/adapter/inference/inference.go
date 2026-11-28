@@ -32,8 +32,6 @@ import (
 	"go.opentelemetry.io/otel"
 )
 
-const remoteResourceURLError = "Remote resource URLs are not supported. Provide the resource inline using a base64-encoded data URL."
-
 // LegacyCacheSaltHasher creates a [forwarder.RequestMutator] that replaces the cache salt of
 // clients before v1.58 with its base64url-encoded SHA-256 digest. They send standard base64 salts,
 // and vLLM (>= v0.30) rejects the roughly half of them that contain '/'.
@@ -87,6 +85,11 @@ type Adapter struct {
 	WorkloadTasks []string
 	OCSPStatus    []ocsp.StatusInfo
 	Log           *slog.Logger
+	// EnforceWatermarking makes [Adapter.WatermarkEnforcer] keep generation requests watermarked.
+	EnforceWatermarking bool
+	// RejectDeprecatedWatermarkFields makes [Adapter.WatermarkEnforcer] reject the deprecated
+	// fields instead of forwarding them.
+	RejectDeprecatedWatermarkFields bool
 }
 
 // New creates a new base Adapter with common functionality.
@@ -400,29 +403,8 @@ func (a *Adapter) mapPlaintextUnaryResponse(
 			return nil, fmt.Errorf("mutating response body: %w", err)
 		}
 	}
-	if dsResp.StatusCode == http.StatusBadRequest {
-		dsResp.Body, err = rewriteRemoteResourceURLError(dsResp.Body)
-		if err != nil {
-			return nil, fmt.Errorf("parsing remote error: %w", err)
-		}
-	}
 
 	return dsResp, nil
-}
-
-// rewriteRemoteResourceURLError replaces vLLM's domain allowlist error with a user-facing message.
-//
-// This is only intended to catch cases unknown to us that trigger vLLM to try network requests.
-// For all known cases, add a dedicated content validator to block the request instead.
-func rewriteRemoteResourceURLError(data []byte) ([]byte, error) {
-	if !gjson.ValidBytes(data) || gjson.GetBytes(data, "error.type").String() != "BadRequestError" {
-		return data, nil
-	}
-	message := gjson.GetBytes(data, "error.message")
-	if message.Type != gjson.String || !strings.Contains(message.String(), "URL must be from one of the allowed domains") {
-		return data, nil
-	}
-	return sjson.SetBytes(data, "error.message", remoteResourceURLError)
 }
 
 func (a *Adapter) mapPlaintextStreamingResponse(

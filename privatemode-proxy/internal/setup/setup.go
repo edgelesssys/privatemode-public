@@ -13,7 +13,6 @@ import (
 	"github.com/edgelesssys/continuum/internal/oss/attest"
 	"github.com/edgelesssys/continuum/internal/oss/auth"
 	"github.com/edgelesssys/continuum/internal/oss/constants"
-	"github.com/edgelesssys/continuum/internal/oss/httputil"
 	"github.com/edgelesssys/continuum/internal/oss/secretclient"
 	"github.com/edgelesssys/continuum/internal/oss/secretmanager"
 	"github.com/edgelesssys/continuum/internal/oss/secretmanager/updater"
@@ -28,12 +27,7 @@ const (
 )
 
 // SecretManager sets up the secret manager for the Contrast deployment.
-func SecretManager(ctx context.Context, flags Flags, log *slog.Logger) (*secretmanager.SecretManager, func() string, error) {
-	httpClient := httputil.NewClient()
-	if flags.InsecureAPIConnection {
-		httpClient = httputil.InsecureNewSkipVerifyClient()
-	}
-
+func SecretManager(ctx context.Context, flags Flags, httpClient *http.Client, log *slog.Logger) (*secretmanager.SecretManager, func() string, error) {
 	contrastClient := contrastsdk.New().
 		WithSlog(log.With("component", "contrast-client")).
 		WithFSStore(afero.NewBasePathFs(afero.NewOsFs(), filepath.Join(flags.Workspace, contrastSubDir)))
@@ -65,18 +59,17 @@ func SecretManager(ctx context.Context, flags Flags, log *slog.Logger) (*secretm
 	}
 
 	secretUpdater := updater.New(ssClient, caGetter, log)
-	credDropOnUnauthorized := flags.APIKey == nil
 
-	sm := newSecretManager(secretUpdater, currentManifest, mfLogger, credDropOnUnauthorized)
-	if flags.APIKey != nil {
-		if err := sm.OfferCredential(ctx, auth.APIKey(*flags.APIKey)); err != nil {
+	sm := newSecretManager(secretUpdater, currentManifest, mfLogger)
+	if !flags.DeferAttestation {
+		if err := sm.OfferCredential(ctx, auth.APIKey(flags.APIKey)); err != nil {
 			return nil, nil, fmt.Errorf("trying API key: %w", err)
 		}
 	}
 	return sm, currentManifest, nil
 }
 
-func newSecretManager(secretUpdater *updater.Updater, currentManifest func() string, mfLogger *manifestlog.Logger, credDropOnUnauthorized bool) *secretmanager.SecretManager {
+func newSecretManager(secretUpdater *updater.Updater, currentManifest func() string, mfLogger *manifestlog.Logger) *secretmanager.SecretManager {
 	return secretmanager.New(func(ctx context.Context, cred auth.Credential) (string, []byte, error) {
 		id, data, err := secretUpdater.UpdateSecret(ctx, cred)
 		if err != nil {
@@ -88,5 +81,5 @@ func newSecretManager(secretUpdater *updater.Updater, currentManifest func() str
 			}
 		}
 		return id, data, nil
-	}, credDropOnUnauthorized)
+	})
 }

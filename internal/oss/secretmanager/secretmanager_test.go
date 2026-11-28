@@ -23,7 +23,7 @@ func TestGetSecretUpdatesAfterLifetime(t *testing.T) {
 		require := require.New(t)
 
 		mock := &updateCounter{}
-		sut := New(mock.UpdateFn, false)
+		sut := New(mock.UpdateFn)
 		ctx := t.Context()
 		require.NoError(sut.OfferCredential(ctx, auth.APIKey("apikey")))
 
@@ -58,7 +58,7 @@ func TestRun(t *testing.T) {
 	t.Run("waits for a credential and refreshes at expiration", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			mock := &updateCounter{}
-			sut := New(mock.UpdateFn, false)
+			sut := New(mock.UpdateFn)
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			go sut.Run(ctx, slog.New(slog.DiscardHandler))
@@ -87,7 +87,7 @@ func TestRun(t *testing.T) {
 			updateErr := errors.New("update failed")
 			mock := &updateCounter{}
 			mock.setError(updateErr)
-			sut := New(mock.UpdateFn, false)
+			sut := New(mock.UpdateFn)
 			sut.SetCredential(auth.APIKey("apikey"))
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
@@ -133,7 +133,7 @@ func TestRun(t *testing.T) {
 					default:
 						return "secret", []byte("data"), nil
 					}
-				}, false)
+				})
 				if state != "waiting for credential" {
 					sut.SetCredential(auth.APIKey("apikey"))
 				}
@@ -169,7 +169,7 @@ func TestSetCredential(t *testing.T) {
 		require := require.New(t)
 
 		mock := &updateCounter{}
-		sut := New(mock.UpdateFn, false)
+		sut := New(mock.UpdateFn)
 		ctx := t.Context()
 
 		// Without a credential, no secret can be obtained.

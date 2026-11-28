@@ -42,6 +42,7 @@ let
     linuxPkgs.inference-proxy.image
     linuxPkgs.kernel-log.image
     linuxPkgs.secret-service.image
+    linuxPkgs.unstructured-api.image
   ];
 
   images = oss-images ++ [

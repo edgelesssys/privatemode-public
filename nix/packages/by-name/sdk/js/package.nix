@@ -1,7 +1,7 @@
 {
   lib,
   stdenv,
-  nodejs,
+  nodejs_26,
   pnpm_12,
   pnpmConfigHook,
   fetchPnpmDeps,
@@ -25,11 +25,11 @@ stdenv.mkDerivation (finalAttrs: {
     ];
     fetcherVersion = 4;
     sourceRoot = "${finalAttrs.src.name}/sdk/js";
-    hash = "sha256-hTV0E6dsAzJ0rF+BnwKJTlfZHPlF282q+xnu4UvpMZA=";
+    hash = "sha256-vH49PRAgui2S8XLn5wPrMKqoTupY8M4Vr1So2LFQKzM=";
   };
 
   nativeBuildInputs = [
-    nodejs
+    nodejs_26
     pnpmConfigHook
     pnpm_12
   ];

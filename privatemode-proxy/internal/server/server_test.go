@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -57,11 +58,61 @@ func TestReadinessBypassesBodyLimit(t *testing.T) {
 	}
 }
 
+func TestDeferredAttestation(t *testing.T) {
+	key := "attestation-key"
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer request-key" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		_, _ = w.Write([]byte(`{"data":[]}`))
+	}))
+	t.Cleanup(backend.Close)
+
+	for name, tc := range map[string]struct {
+		updateErr  error
+		wantStatus int
+	}{
+		"success":                {wantStatus: http.StatusOK},
+		"initialization failure": {updateErr: errors.New("secret exchange failed"), wantStatus: http.StatusInternalServerError},
+	} {
+		t.Run(name, func(t *testing.T) {
+			manager := secretmanager.New(func(_ context.Context, cred auth.Credential) (string, []byte, error) {
+				if cred != auth.APIKey(key) {
+					return "", nil, errors.New("attestation must use the configured key")
+				}
+				return "secret-id", []byte("secret"), tc.updateErr
+			})
+			s := New(backend.Client(), manager, Opts{
+				APIKey:         key,
+				APIEndpoint:    backend.Listener.Addr().String(),
+				ProtocolScheme: forwarder.SchemeHTTP,
+			}, slog.Default())
+
+			readyReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/readyz", nil)
+			readyResp := httptest.NewRecorder()
+			s.GetHandler().ServeHTTP(readyResp, readyReq)
+			require.Equal(t, http.StatusNoContent, readyResp.Code)
+			_, err := manager.LatestSecret(t.Context())
+			require.ErrorContains(t, err, "don't have a credential yet")
+
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, constants.OpenAIModelsEndpoint, nil)
+			req.Header.Set("Authorization", "Bearer request-key")
+			resp := httptest.NewRecorder()
+			s.GetHandler().ServeHTTP(resp, req)
+			require.Equal(t, tc.wantStatus, resp.Code, resp.Body.String())
+			if tc.updateErr != nil {
+				assert.Contains(t, resp.Body.String(), "trying API key: "+tc.updateErr.Error())
+			} else {
+				assert.JSONEq(t, `{"data":[]}`, resp.Body.String())
+			}
+		})
+	}
+}
+
 func TestChatCompletionsPromptEncryption(t *testing.T) {
-	apiKey := testAPIKey
 	testCases := map[string]struct {
 		clientVersion    string
-		proxyAPIKey      *string
 		apiKeyFallback   APIKeyFallback
 		prompt           any
 		requestCacheSalt string
@@ -74,17 +125,35 @@ func TestChatCompletionsPromptEncryption(t *testing.T) {
 		expectedBody     string
 		requestMutator   func(*http.Request)
 	}{
-		"derive from configured key overriding incoming key": {
-			proxyAPIKey:      &apiKey,
-			deriveCacheSalt:  true,
-			derivedCacheSalt: "4d670e9654dcf0b8d178e28657c282d8d1fb9f2193c48038df0b9a50ef84e6a6",
-			prompt:           "Hello",
+		// Default API-key fallback (never) and cache-salt behavior.
+		"with disabled API key fallback and request API key": {
 			expectStatusCode: http.StatusOK,
-			requestMutator:   func(req *http.Request) { req.Header.Set("Authorization", "Bearer otherkey") },
+			prompt:           "Hello",
+			requestMutator: func(req *http.Request) {
+				req.Header.Set("Authorization", fmt.Sprintf("Bearer %s", testAPIKey))
+			},
+		},
+		"without cache salt key": {
+			expectStatusCode: http.StatusOK,
+			prompt:           "Hello",
+		},
+		"with valid request cache salt": {
+			expectStatusCode: http.StatusOK,
+			prompt:           "Hello",
+			requestCacheSalt: "r1234567890123456789012345678912",
+		},
+		"with custom proxy cache salt": {
+			expectStatusCode: http.StatusOK,
+			prompt:           "Hello",
+			proxyCacheSalt:   "p1234567890123456789012345678912",
+		},
+		"with custom proxy and request cache salt": {
+			expectStatusCode: http.StatusOK,
+			prompt:           "Hello",
+			proxyCacheSalt:   "p1234567890123456789012345678912",
+			requestCacheSalt: "r1234567890123456789012345678912",
 		},
 		"derive from request key with fallback disabled": {
-			proxyAPIKey:      &apiKey,
-			apiKeyFallback:   APIKeyFallbackNever,
 			deriveCacheSalt:  true,
 			backendAPIKey:    "otherkey",
 			derivedCacheSalt: "d005b30034cb443d537ad9d76bf7272b340776525a5610e20d3bed4412c3df8e",
@@ -92,15 +161,7 @@ func TestChatCompletionsPromptEncryption(t *testing.T) {
 			expectStatusCode: http.StatusOK,
 			requestMutator:   func(req *http.Request) { req.Header.Set("Authorization", "Bearer otherkey") },
 		},
-		"derive from request key without configured key": {
-			deriveCacheSalt:  true,
-			derivedCacheSalt: "4d670e9654dcf0b8d178e28657c282d8d1fb9f2193c48038df0b9a50ef84e6a6",
-			prompt:           "Hello",
-			expectStatusCode: http.StatusOK,
-			requestMutator:   func(req *http.Request) { req.Header.Set("Authorization", "Bearer testkey") },
-		},
 		"request salt overrides derived and configured salts": {
-			proxyAPIKey:      &apiKey,
 			deriveCacheSalt:  true,
 			proxyCacheSalt:   "p1234567890123456789012345678912",
 			requestCacheSalt: "r1234567890123456789012345678912",
@@ -108,81 +169,27 @@ func TestChatCompletionsPromptEncryption(t *testing.T) {
 			expectStatusCode: http.StatusOK,
 		},
 		"configured salt overrides derivation": {
-			proxyAPIKey:      &apiKey,
 			deriveCacheSalt:  true,
 			proxyCacheSalt:   "p1234567890123456789012345678912",
 			prompt:           "Hello",
 			expectStatusCode: http.StatusOK,
 		},
-		"missing key reaches backend authentication": {
-			deriveCacheSalt:  true,
-			prompt:           "Hello",
-			expectStatusCode: http.StatusUnauthorized,
-			expectedBody:     makeErrorMsg("no auth found: expected Authorization header with 'Bearer <auth>'"),
-		},
-		"explicit salt skips derivation without key": {
-			deriveCacheSalt:  true,
-			requestCacheSalt: "r1234567890123456789012345678912",
-			prompt:           "Hello",
-			expectStatusCode: http.StatusUnauthorized,
-			expectedBody:     makeErrorMsg("no auth found: expected Authorization header with 'Bearer <auth>'"),
-		},
-		"invalid explicit salt is not replaced by derivation": {
-			proxyAPIKey:      &apiKey,
-			deriveCacheSalt:  true,
-			requestCacheSalt: "short",
-			prompt:           "Hello",
-			expectStatusCode: http.StatusBadRequest,
-			expectedBody:     "cache_salt must be at least 32 characters long",
-		},
-		"empty key reaches backend authentication": {
-			proxyAPIKey:      toPtr(""),
-			deriveCacheSalt:  true,
-			prompt:           "Hello",
-			expectStatusCode: http.StatusUnauthorized,
-			expectedBody:     makeErrorMsg("invalid API key: invalid API key"),
-		},
+		// Explicit API-key fallback modes.
 		"with privatemode-proxy API key": {
-			proxyAPIKey:      &apiKey,
+			apiKeyFallback:   APIKeyFallbackAlways,
 			prompt:           "Hello",
 			expectStatusCode: http.StatusOK,
+			requestMutator:   func(req *http.Request) { req.Header.Del("Authorization") },
 		},
-		"without any API key": {
-			expectStatusCode: http.StatusUnauthorized,
+		"derive from configured key overriding incoming key": {
+			apiKeyFallback:   APIKeyFallbackAlways,
+			deriveCacheSalt:  true,
+			derivedCacheSalt: "4d670e9654dcf0b8d178e28657c282d8d1fb9f2193c48038df0b9a50ef84e6a6",
 			prompt:           "Hello",
-			expectedBody:     makeErrorMsg("no auth found: expected Authorization header with 'Bearer <auth>'"),
-		},
-		"with wrong API key": {
-			expectStatusCode: http.StatusUnauthorized,
-			prompt:           "Hello",
-			expectedBody:     makeErrorMsg("invalid API key: invalid API key"),
-			proxyAPIKey:      toPtr("wrongkey"),
-		},
-		"without privatemode-proxy API key but request contains Auth header": {
 			expectStatusCode: http.StatusOK,
-			prompt:           "Hello",
-			requestMutator: func(req *http.Request) {
-				req.Header.Set("Authorization", fmt.Sprintf("Bearer %s", testAPIKey))
-			},
-		},
-		"with disabled API key fallback and request API key": {
-			proxyAPIKey:      &apiKey,
-			apiKeyFallback:   APIKeyFallbackNever,
-			expectStatusCode: http.StatusOK,
-			prompt:           "Hello",
-			requestMutator: func(req *http.Request) {
-				req.Header.Set("Authorization", fmt.Sprintf("Bearer %s", testAPIKey))
-			},
-		},
-		"with disabled API key fallback and no request API key": {
-			proxyAPIKey:      &apiKey,
-			apiKeyFallback:   APIKeyFallbackNever,
-			expectStatusCode: http.StatusUnauthorized,
-			prompt:           "Hello",
-			expectedBody:     makeErrorMsg("no auth found: expected Authorization header with 'Bearer <auth>'"),
+			requestMutator:   func(req *http.Request) { req.Header.Set("Authorization", "Bearer otherkey") },
 		},
 		"derive from configured key replacing placeholder": {
-			proxyAPIKey:      &apiKey,
 			apiKeyFallback:   APIKeyFallbackIfPlaceholder,
 			deriveCacheSalt:  true,
 			derivedCacheSalt: "4d670e9654dcf0b8d178e28657c282d8d1fb9f2193c48038df0b9a50ef84e6a6",
@@ -191,7 +198,6 @@ func TestChatCompletionsPromptEncryption(t *testing.T) {
 			requestMutator:   func(req *http.Request) { req.Header.Set("Authorization", "Bearer placeholder") },
 		},
 		"derive from request key preserved by placeholder fallback": {
-			proxyAPIKey:      &apiKey,
 			apiKeyFallback:   APIKeyFallbackIfPlaceholder,
 			deriveCacheSalt:  true,
 			backendAPIKey:    "otherkey",
@@ -200,35 +206,52 @@ func TestChatCompletionsPromptEncryption(t *testing.T) {
 			expectStatusCode: http.StatusOK,
 			requestMutator:   func(req *http.Request) { req.Header.Set("Authorization", "Bearer otherkey") },
 		},
-		"without cache salt key": {
-			proxyAPIKey:      &apiKey,
-			expectStatusCode: http.StatusOK,
+		// Missing or invalid credentials and invalid cache salts.
+		"missing request key reaches backend authentication": {
+			deriveCacheSalt:  true,
 			prompt:           "Hello",
+			expectStatusCode: http.StatusUnauthorized,
+			expectedBody:     makeErrorMsg("no auth found: expected Authorization header with 'Bearer <auth>'"),
+			requestMutator:   func(req *http.Request) { req.Header.Del("Authorization") },
 		},
-		"with valid request cache salt": {
-			proxyAPIKey:      &apiKey,
-			expectStatusCode: http.StatusOK,
-			prompt:           "Hello",
+		"explicit salt skips derivation without request key": {
+			deriveCacheSalt:  true,
 			requestCacheSalt: "r1234567890123456789012345678912",
+			prompt:           "Hello",
+			expectStatusCode: http.StatusUnauthorized,
+			expectedBody:     makeErrorMsg("no auth found: expected Authorization header with 'Bearer <auth>'"),
+			requestMutator:   func(req *http.Request) { req.Header.Del("Authorization") },
+		},
+		"invalid explicit salt is not replaced by derivation": {
+			deriveCacheSalt:  true,
+			requestCacheSalt: "short",
+			prompt:           "Hello",
+			expectStatusCode: http.StatusBadRequest,
+			expectedBody:     "cache_salt must be at least 32 characters long",
+		},
+		"empty request key reaches backend authentication": {
+			deriveCacheSalt:  true,
+			prompt:           "Hello",
+			expectStatusCode: http.StatusUnauthorized,
+			expectedBody:     makeErrorMsg("invalid API key: invalid API key"),
+			requestMutator:   func(req *http.Request) { req.Header.Set("Authorization", "Bearer ") },
+		},
+		"with wrong request API key": {
+			expectStatusCode: http.StatusUnauthorized,
+			prompt:           "Hello",
+			expectedBody:     makeErrorMsg("invalid API key: invalid API key"),
+			requestMutator:   func(req *http.Request) { req.Header.Set("Authorization", "Bearer wrongkey") },
+		},
+		"with disabled API key fallback and no request API key": {
+			expectStatusCode: http.StatusUnauthorized,
+			prompt:           "Hello",
+			expectedBody:     makeErrorMsg("no auth found: expected Authorization header with 'Bearer <auth>'"),
+			requestMutator:   func(req *http.Request) { req.Header.Del("Authorization") },
 		},
 		"with invalid request cache salt": {
-			proxyAPIKey:      &apiKey,
 			expectStatusCode: http.StatusBadRequest,
 			prompt:           "Hello",
 			requestCacheSalt: "too short",
-		},
-		"with custom proxy cache salt": {
-			proxyAPIKey:      &apiKey,
-			expectStatusCode: http.StatusOK,
-			prompt:           "Hello",
-			proxyCacheSalt:   "p1234567890123456789012345678912",
-		},
-		"with custom proxy and request cache salt": {
-			proxyAPIKey:      &apiKey,
-			expectStatusCode: http.StatusOK,
-			prompt:           "Hello",
-			proxyCacheSalt:   "p1234567890123456789012345678912",
-			requestCacheSalt: "r1234567890123456789012345678912",
 		},
 	}
 	for name, tc := range testCases {
@@ -271,7 +294,7 @@ func TestChatCompletionsPromptEncryption(t *testing.T) {
 			}))
 			defer stubAuthBackendServer.Close()
 
-			sut := newTestServer(tc.proxyAPIKey, secret, stubAuthBackendServer.Listener.Addr().String(), tc.proxyCacheSalt)
+			sut := newTestServer(secret, stubAuthBackendServer.Listener.Addr().String(), tc.proxyCacheSalt)
 			sut.clientID = constants.PrivatemodeClientProxy
 			if tc.apiKeyFallback != "" {
 				sut.apiKeyFallback = tc.apiKeyFallback
@@ -338,7 +361,7 @@ func TestChatCompletionsPromptEncryption(t *testing.T) {
 	}
 }
 
-func TestPromptCacheWithoutAPIKey(t *testing.T) {
+func TestPromptCacheWithoutRequestAPIKey(t *testing.T) {
 	for _, authorization := range []string{"", "Bearer ", "Basic credentials"} {
 		t.Run(authorization, func(t *testing.T) {
 			require := require.New(t)
@@ -346,7 +369,8 @@ func TestPromptCacheWithoutAPIKey(t *testing.T) {
 			// Accept requests without API-key authentication to inspect their encrypted salts.
 			backend := httptest.NewServer(stub.EchoHandler(secret.Map(), slog.Default()))
 			defer backend.Close()
-			sut := newTestServer(nil, secret, backend.Listener.Addr().String(), "")
+			sut := newTestServer(secret, backend.Listener.Addr().String(), "")
+			sut.apiKeyFallback = APIKeyFallbackNever
 			sut.promptCacheSaltFromAPIKey = true
 			var previousSalt string
 			for range 2 {
@@ -384,7 +408,7 @@ func TestPromptCacheSaltReuse(t *testing.T) {
 			secret := secretmanager.Secret{ID: "123", Data: bytes.Repeat([]byte{0x42}, 32)}
 			backend := httptest.NewServer(stub.EchoHandler(secret.Map(), slog.Default()))
 			defer backend.Close()
-			sut := newTestServer(toPtr(testAPIKey), secret, backend.Listener.Addr().String(), tc.proxySalt)
+			sut := newTestServer(secret, backend.Listener.Addr().String(), tc.proxySalt)
 			var previousSalt string
 			for range 2 {
 				req := prepareChatRequest(t.Context(), require, "Hello", nil, tc.requestSalt)
@@ -411,7 +435,6 @@ func TestInvalidSecretRetry(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)
 
-	apiKey := testAPIKey
 	secretInvalid := secretmanager.Secret{
 		ID:   "123",
 		Data: bytes.Repeat([]byte{0x42}, 32),
@@ -466,7 +489,7 @@ func TestInvalidSecretRetry(t *testing.T) {
 	defer stubAuthBackendServer.Close()
 
 	sut := Server{
-		apiKey:                       &apiKey,
+		apiKey:                       testAPIKey,
 		apiKeyFallback:               APIKeyFallbackAlways,
 		defaultCacheSalt:             "",
 		sm:                           &stubSecretManager{secrets: []secretmanager.Secret{secretInvalid, secretValid}},
@@ -525,9 +548,8 @@ func TestUnencryptedUpstreamErrorKeepsRetryAfter(t *testing.T) {
 			}))
 			defer stubBackend.Close()
 
-			apiKey := testAPIKey
 			secret := secretmanager.Secret{ID: "123", Data: bytes.Repeat([]byte{0x42}, 32)}
-			sut := newTestServer(&apiKey, secret, stubBackend.Listener.Addr().String(), "")
+			sut := newTestServer(secret, stubBackend.Listener.Addr().String(), "")
 
 			prompt := "Hello"
 			req := prepareChatRequest(t.Context(), require, &prompt, nil, "")
@@ -576,8 +598,7 @@ func TestEncryptedUpstreamErrorIsDecrypted(t *testing.T) {
 			}))
 			defer stubBackend.Close()
 
-			apiKey := testAPIKey
-			sut := newTestServer(&apiKey, secret, stubBackend.Listener.Addr().String(), "")
+			sut := newTestServer(secret, stubBackend.Listener.Addr().String(), "")
 
 			prompt := "Hello"
 			req := prepareChatRequest(t.Context(), require, &prompt, nil, "")
@@ -606,10 +627,6 @@ func TestTools(t *testing.T) {
 	t.Cleanup(func() {
 		stubAuthBackendServer.Close()
 	})
-
-	// Create the SUT once (or inside the loop if you prefer)
-	apiKey := testAPIKey
-	sut := newTestServer(&apiKey, secret, stubAuthBackendServer.Listener.Addr().String(), "")
 
 	testFunc1 := `{"type":"function","function":"func1"}`
 	testFunc1Echo := `{"type":"function","function":"func1","test":"echo"}`
@@ -668,6 +685,7 @@ func TestTools(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			require := require.New(t)
 			assert := assert.New(t)
+			sut := newTestServer(secret, stubAuthBackendServer.Listener.Addr().String(), "")
 
 			var tools []any
 			for _, tool := range tc.tools {
@@ -792,7 +810,7 @@ func TestUnstructuredEncrypted(t *testing.T) {
 			})
 			t.Cleanup(func() { stub.Close() })
 
-			sut := newTestServer(nil, secret, stub.Listener.Addr().String(), "")
+			sut := newTestServer(secret, stub.Listener.Addr().String(), "")
 
 			body, contentType := tc.buildBody(t)
 
@@ -969,8 +987,7 @@ func TestInferenceHeaders(t *testing.T) {
 			}))
 			defer stubBackend.Close()
 
-			apiKey := testAPIKey
-			sut := newTestServer(&apiKey, secret, stubBackend.Listener.Addr().String(), "")
+			sut := newTestServer(secret, stubBackend.Listener.Addr().String(), "")
 
 			req := tc.buildRequest(t, require)
 			req.Header.Set(constants.PrivatemodeContentLengthTokensHeader, "9999")
@@ -987,45 +1004,39 @@ func TestAPIKeyFallback(t *testing.T) {
 		"omitted": "",
 		"always":  APIKeyFallbackAlways, "never": APIKeyFallbackNever, "if-placeholder": APIKeyFallbackIfPlaceholder,
 	} {
-		for _, configuredKey := range []*string{nil, toPtr("configured-key")} {
-			for _, header := range []string{
-				"", "Bearer placeholder", "Bearer client-key", "Bearer Placeholder",
-				"Bearer placeholder-suffix", "Bearer ", "Basic placeholder", "placeholder",
-			} {
-				t.Run(fmt.Sprintf("%s/configured=%t/%s", name, configuredKey != nil, header), func(t *testing.T) {
-					sut := New(http.DefaultClient, nil, Opts{APIKey: configuredKey, APIKeyFallback: mode}, slog.Default())
-					req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/models", nil)
-					if header != "" {
-						req.Header.Set("Authorization", header)
-					}
-					sut.setStaticRequestHeaders(req)
+		for _, header := range []string{
+			"", "Bearer placeholder", "Bearer client-key", "Bearer Placeholder",
+			"Bearer placeholder-suffix", "Bearer ", "Basic placeholder", "placeholder",
+		} {
+			t.Run(fmt.Sprintf("%s/%s", name, header), func(t *testing.T) {
+				sut := New(http.DefaultClient, nil, Opts{APIKey: "configured-key", APIKeyFallback: mode}, slog.Default())
+				req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/models", nil)
+				if header != "" {
+					req.Header.Set("Authorization", header)
+				}
+				sut.setStaticRequestHeaders(req)
 
-					want := header
-					if configuredKey != nil {
-						switch name {
-						case "omitted", "always":
-							want = "Bearer configured-key"
-						case "if-placeholder":
-							if header == "Bearer placeholder" {
-								want = "Bearer configured-key"
-							}
-						}
+				want := header
+				switch name {
+				case "always":
+					want = "Bearer configured-key"
+				case "if-placeholder":
+					if header == "Bearer placeholder" {
+						want = "Bearer configured-key"
 					}
-					assert.Equal(t, want, req.Header.Get("Authorization"))
-					if want == "" {
-						assert.NotContains(t, req.Header, "Authorization")
-					}
-				})
-			}
+				}
+				assert.Equal(t, want, req.Header.Get("Authorization"))
+				if want == "" {
+					assert.NotContains(t, req.Header, "Authorization")
+				}
+			})
 		}
 	}
 }
 
 func TestClientHeader(t *testing.T) {
 	const clientID = "OpenRouter"
-	secret := secretmanager.Secret{ID: "123", Data: bytes.Repeat([]byte{0x42}, 32)}
-	sut := newTestServer(nil, secret, "192.0.2.1:8080", "")
-	sut.clientID = clientID
+	sut := &Server{clientID: clientID}
 
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/test", http.NoBody)
 	sut.setStaticRequestHeaders(req)
@@ -1034,11 +1045,7 @@ func TestClientHeader(t *testing.T) {
 }
 
 func TestReadinessHandler(t *testing.T) {
-	secret := secretmanager.Secret{
-		ID:   "123",
-		Data: bytes.Repeat([]byte{0x42}, 32),
-	}
-	sut := newTestServer(nil, secret, "192.0.2.1:8080", "")
+	sut := &Server{log: slog.Default()}
 
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/readyz", http.NoBody)
 	resp := httptest.NewRecorder()
@@ -1048,10 +1055,10 @@ func TestReadinessHandler(t *testing.T) {
 }
 
 // newTestServer returns a stub server for testing.
-func newTestServer(apiKey *string, secret secretmanager.Secret, backendAddr string, defaultCacheSalt string) *Server {
+func newTestServer(secret secretmanager.Secret, backendAddr string, defaultCacheSalt string) *Server {
 	return &Server{
-		apiKey:                       apiKey,
-		apiKeyFallback:               APIKeyFallbackAlways,
+		apiKey:                       testAPIKey,
+		apiKeyFallback:               APIKeyFallbackNever,
 		defaultCacheSalt:             defaultCacheSalt,
 		sm:                           &stubSecretManager{secrets: []secretmanager.Secret{secret}},
 		forwarder:                    forwarder.New(http.DefaultClient, backendAddr, forwarder.SchemeHTTP, forwarder.UpstreamAPI, slog.Default()),
@@ -1103,7 +1110,7 @@ func fullEncryptionStubServer(secret secretmanager.Secret, handler func(r *http.
 }
 
 func prepareChatRequest(ctx context.Context, require *require.Assertions, content any, tools []any, cacheSalt string) *http.Request {
-	return prepareJSONRequest(ctx, require, constants.OpenAIChatCompletionsEndpoint, openai.ChatRequest{
+	req := prepareJSONRequest(ctx, require, constants.OpenAIChatCompletionsEndpoint, openai.ChatRequest{
 		Model: "gpt-oss-120b",
 		Messages: []openai.Message{
 			{
@@ -1114,6 +1121,8 @@ func prepareChatRequest(ctx context.Context, require *require.Assertions, conten
 		Tools:     tools,
 		CacheSalt: cacheSalt,
 	})
+	req.Header.Set("Authorization", "Bearer "+testAPIKey)
+	return req
 }
 
 type stubSecretManager struct {
@@ -1136,10 +1145,6 @@ func (s *stubSecretManager) ForceUpdate(_ context.Context) error {
 
 func (s *stubSecretManager) OfferCredential(context.Context, auth.Credential) error {
 	return nil
-}
-
-func toPtr(s string) *string {
-	return &s
 }
 
 func makeErrorMsg(message string) string {
