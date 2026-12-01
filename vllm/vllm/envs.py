@@ -88,6 +88,9 @@ if TYPE_CHECKING:
     VLLM_MAX_AUDIO_CLIP_FILESIZE_MB: int = 25
     VLLM_MAX_AUDIO_DECODE_DURATION_S: int = 600
     VLLM_MAX_AUDIO_DECODE_BYTES: int = 268_435_456
+    VLLM_MAX_AUDIO_DECODE_MEMORY_BYTES: int = 536_870_912
+    VLLM_MAX_AUDIO_DECODE_TIME_S: int = 180
+    VLLM_AUDIO_DECODER_AOT: Literal["auto", "require", "off"] = "auto"
     VLLM_MAX_AUDIO_PREPROCESS_WORKERS: int = max(1, min(os.cpu_count() or 1, 2))
     VLLM_MAX_EMBED_DECODE_BYTES: int = 2_147_483_648
     VLLM_MAX_IMAGE_PIXELS: int = 178_956_970
@@ -1050,6 +1053,26 @@ environment_variables: dict[str, Callable[[], Any]] = {
     "VLLM_MAX_AUDIO_DECODE_BYTES": lambda: int(
         os.getenv("VLLM_MAX_AUDIO_DECODE_BYTES", "268435456")
     ),
+    # Maximum linear memory of the sandbox that decodes one speech-to-text
+    # upload: input, decoded samples and FFmpeg's state. When raising the
+    # upload size or VLLM_MAX_AUDIO_DECODE_BYTES, keep it at least upload size
+    # + VLLM_MAX_AUDIO_DECODE_BYTES + 64 MiB. At most 3 GiB. Default is 512 MiB.
+    "VLLM_MAX_AUDIO_DECODE_MEMORY_BYTES": lambda: int(
+        os.getenv("VLLM_MAX_AUDIO_DECODE_MEMORY_BYTES", "536870912")
+    ),
+    # Maximum wall-clock seconds the sandbox may spend decoding one
+    # speech-to-text upload. Exceeding it rejects the upload (400), like the
+    # memory limit. Under load a valid file can exceed it too. Default is 180s.
+    "VLLM_MAX_AUDIO_DECODE_TIME_S": lambda: int(
+        os.getenv("VLLM_MAX_AUDIO_DECODE_TIME_S", "180")
+    ),
+    # How the speech-to-text audio decoder loads its sandboxed FFmpeg module:
+    # - "auto": the precompiled module if Wasmtime accepts it, else compile.
+    # - "require": only the precompiled module; startup fails otherwise.
+    # - "off": always compile.
+    "VLLM_AUDIO_DECODER_AOT": env_with_choices(
+        "VLLM_AUDIO_DECODER_AOT", "auto", ["auto", "require", "off"]
+    ),
     # Maximum bytes a client-supplied embedding payload (`prompt_embeds`,
     # `image_embeds`, `audio_embeds`, `video_embeds`) may allocate once it is
     # densified. A sparse tensor carries its own declared shape, so a payload
@@ -1083,7 +1106,7 @@ environment_variables: dict[str, Callable[[], Any]] = {
     "VLLM_ALLOWED_IMAGE_FORMATS": lambda: os.getenv("VLLM_ALLOWED_IMAGE_FORMATS"),
     # Comma-separated FFmpeg demuxers and decoders that speech-to-text uploads
     # may use. Must be subsets of AUDITED_AUDIO_FORMATS / AUDITED_AUDIO_CODECS
-    # in vllm.multimodal.media.audio_lockdown, checked at startup.
+    # in privatemode_audio_decoder, checked at startup.
     # Unset: the full audited set.
     "VLLM_ALLOWED_AUDIO_FORMATS": lambda: os.getenv("VLLM_ALLOWED_AUDIO_FORMATS"),
     "VLLM_ALLOWED_AUDIO_CODECS": lambda: os.getenv("VLLM_ALLOWED_AUDIO_CODECS"),
@@ -2436,6 +2459,9 @@ def compile_factors() -> dict[str, object]:
         "VLLM_MAX_AUDIO_CLIP_FILESIZE_MB",
         "VLLM_MAX_AUDIO_DECODE_DURATION_S",
         "VLLM_MAX_AUDIO_DECODE_BYTES",
+        "VLLM_MAX_AUDIO_DECODE_MEMORY_BYTES",
+        "VLLM_MAX_AUDIO_DECODE_TIME_S",
+        "VLLM_AUDIO_DECODER_AOT",
         "VLLM_MAX_AUDIO_PREPROCESS_WORKERS",
         "VLLM_MAX_EMBED_DECODE_BYTES",
         "VLLM_MAX_IMAGE_PIXELS",

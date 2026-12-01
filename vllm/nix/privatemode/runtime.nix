@@ -4,6 +4,7 @@
   buildEnvironment,
   cudaToolkit,
   version,
+  guestModule,
 }:
 let
   inherit (pkgs) lib;
@@ -106,6 +107,50 @@ let
     };
   statLoggerWheel = pluginWheel "privatemode-stat-logger";
   mediaConnectorWheel = pluginWheel "privatemode-media-connector";
+  # The .cwasm loads only with this exact Wasmtime: compile it with the wheel
+  # the image installs, and pin the decoder wheel to it.
+  wasmtime = lib.findFirst (wheel: wheel.name == "wasmtime") (throw "no wasmtime in lock") wheelLock;
+  decoderPython = pkgs.python312.withPackages (p: [
+    p.numpy
+    p.pytest
+  ]);
+  # Runs the decoder package at build time with the locked Wasmtime wheel. Its
+  # manylinux libwasmtime needs libgcc_s, which only the image patches in.
+  unpackWasmtime = ''
+    ${decoderPython}/bin/python -m zipfile -e ${
+      builtins.head (fetchWheels [ wasmtime ])
+    } "$TMPDIR/wasmtime"
+    export LD_LIBRARY_PATH=${lib.getLib pkgs.stdenv.cc.cc}/lib
+  '';
+  guestAot = pkgs.runCommand "privatemode-audio-decoder-aot" { } ''
+    ${unpackWasmtime}
+    mkdir "$out"
+    PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$TMPDIR/wasmtime:${
+      lib.fileset.toSource {
+        root = ./assets/privatemode-audio-decoder;
+        fileset = lib.fileset.fileFilter (
+          file: file.hasExt "py"
+        ) ./assets/privatemode-audio-decoder/privatemode_audio_decoder;
+      }
+    }" ${decoderPython}/bin/python -m privatemode_audio_decoder.compile \
+      ${guestModule}/decode.wasm "$out/decode.x86_64-linux.cwasm"
+  '';
+  audioDecoderWheel = (pluginWheel "privatemode-audio-decoder").overrideAttrs {
+    postPatch = ''
+      cp ${guestModule}/decode.wasm ${guestAot}/decode.x86_64-linux.cwasm privatemode_audio_decoder/
+      substituteInPlace pyproject.toml \
+        --replace-fail '"wasmtime"' '"wasmtime==${wasmtime.version}"'
+      python ${./check-decoder-ceiling.py} privatemode_audio_decoder/_policy.py \
+        ${lib.escapeShellArg (builtins.toJSON guestModule.components)}
+    '';
+    # Runs the package tests against the module files the wheel ships.
+    doCheck = true;
+    checkPhase = ''
+      ${unpackWasmtime}
+      PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$TMPDIR/wasmtime" ${decoderPython}/bin/python \
+        -m pytest -q -p no:cacheprovider privatemode_audio_decoder_test.py
+    '';
+  };
   imageTools = [
     pkgs.bashInteractive
     pkgs.coreutils
@@ -118,7 +163,12 @@ let
   ];
 in
 rec {
-  inherit statLoggerWheel mediaConnectorWheel;
+  inherit
+    statLoggerWheel
+    mediaConnectorWheel
+    guestAot
+    audioDecoderWheel
+    ;
 
   assets = pkgs.runCommand "vllm-assets" { } ''
     mkdir -p "$out/usr/share/vllm/assets/generation_config_voxtral" "$out/usr/share/vllm/tokenizers"
@@ -190,7 +240,8 @@ rec {
               ${pkgs.binutils}/bin/strip --strip-unneeded "$file" ;;
           esac
         fi
-      done < <(find "$out" -type f ! -name '*.cubin' -print0)
+        # Wasmtime's .cwasm is x86-64 ELF too, and strip breaks it.
+      done < <(find "$out" -type f ! -name '*.cubin' ! -name '*.cwasm' -print0)
       # autoPatchelf only sees DT_NEEDED, not cuDNN's dlopen of sibling
       # engines, NVRTC and cuBLASLt, or NVRTC's dlopen of its builtins.
       # Append after autoPatchelf so these runtime-only paths survive fixup.
@@ -214,7 +265,8 @@ rec {
             ${pkgs.removeReferencesTo}/bin/remove-references-to \
               -t ${buildEnvironment} -t ${cudaToolkit} "$file"
           fi
-        done < <(find "$out" -type f ! -name '*.cubin' -print0)
+          # Keep .cwasm byte-identical to the wheel's, as above.
+        done < <(find "$out" -type f ! -name '*.cubin' ! -name '*.cwasm' -print0)
       }
       postFixupHooks+=(removeBuildReferences)
     '';
@@ -229,7 +281,8 @@ rec {
       ${lib.concatMapStringsSep "\n" (wheel: "ln -s ${wheel} wheels/${wheel.name}") wheels}
       uv pip install --offline --no-cache --no-deps --no-index --no-installer-metadata \
         --python ${runtimePython}/bin/python3 --prefix "$out" \
-        wheels/*.whl ${pythonWheel}/*.whl ${statLoggerWheel}/*.whl ${mediaConnectorWheel}/*.whl
+        wheels/*.whl ${pythonWheel}/*.whl ${statLoggerWheel}/*.whl ${mediaConnectorWheel}/*.whl \
+        ${audioDecoderWheel}/*.whl
       # The universal SoundFile wheel loads libsndfile through CFFI, so
       # autoPatchelf cannot discover it. Pin the fallback to our immutable ABI.
       substituteInPlace "$out/${pkgs.python312.sitePackages}/soundfile.py" \
@@ -288,6 +341,8 @@ rec {
     installCheckPhase = ''
       runHook preInstallCheck
       "$out/bin/python3" -c 'import vllm; assert vllm.__version__ == "${version}"; import importlib.metadata as m; assert any(e.name == "privatemode_stat_logger" for e in m.entry_points(group="vllm.stat_logger_plugins")); assert any(e.name == "privatemode_media_connector" for e in m.entry_points(group="vllm.general_plugins")); print("vLLM version and baked plugin metadata passed")'
+      # Loads the patched libwasmtime and the .cwasm as the image will.
+      "$out/bin/python3" -c 'from privatemode_audio_decoder import Decoder; Decoder(aot="require"); print("Audio decoder AOT module loaded")'
       runHook postInstallCheck
     '';
   });
@@ -412,6 +467,7 @@ rec {
         "NVIDIA_DRIVER_CAPABILITIES=compute,utility,video"
         "VLLM_NO_USAGE_STATS=1"
         "VLLM_MEDIA_CONNECTOR=locked"
+        "VLLM_AUDIO_DECODER_AOT=require"
         "HF_HUB_OFFLINE=1"
         "PYTHONDONTWRITEBYTECODE=1"
         "SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt"

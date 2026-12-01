@@ -316,6 +316,7 @@ rec {
         buildEnvironment
         cudaToolkit
         version
+        guestModule
         ;
     })
     runtimeEnvironment
@@ -323,7 +324,14 @@ rec {
     pythonSupport
     statLoggerWheel
     mediaConnectorWheel
+    guestAot
+    audioDecoderWheel
     image
+    ;
+
+  inherit (import ./audio-decoder.nix { inherit pkgs; })
+    guestLibs
+    guestModule
     ;
 
   cpuImage = import ./cpu-image.nix {

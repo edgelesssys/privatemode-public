@@ -34,6 +34,13 @@ with tempfile.TemporaryDirectory() as directory:
         # Retain NIXL for the chart's patched KV-transfer support. Keep its
         # release pin in sync with upstream requirements/kv_connectors.txt.
         "nixl==1.5.0\n"
+        # Runs privatemode-audio-decoder and compiles its .cwasm, which loads
+        # only with this exact version. The wheel's pin is read from the lock.
+        # By URL: the py3-none-any wheel, uv's first choice, holds only the
+        # Windows library.
+        "wasmtime @ https://files.pythonhosted.org/packages/d5/9d/"
+        "97c109d4a25c716c4045644398d7e684e1d4fa5ec6c99412b5cba35a9a98/"
+        "wasmtime-50.0.1-py3-none-manylinux1_x86_64.whl\n"
     )
     constraints = directory / "constraints.txt"
     constraints.write_text(
@@ -85,8 +92,8 @@ with tempfile.TemporaryDirectory() as directory:
         [sys.executable, str(package / "lock-build-deps.py"), str(lock), "vllm"],
         text=True,
     )
-    # Speech-to-text decodes with PyAV (stt_audio_lockdown.patch); torchcodec
-    # and the system FFmpeg it loads are not shipped.
+    # Speech-to-text uploads use the Wasm decoder. PyAV handles host resampling.
+    # Neither torchcodec nor the system FFmpeg it loads is shipped.
     resolved = [w for w in json.loads(result) if w["name"] != "torchcodec"]
     flashinfer = next(w for w in resolved if w["name"] == "flashinfer-python")
     # Retain the reviewed CUDA/architecture subset. Resolving the shim would

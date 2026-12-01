@@ -18,6 +18,8 @@ import (
 	"github.com/edgelesssys/continuum/internal/oss/forwarder"
 	"github.com/edgelesssys/continuum/internal/oss/mutators"
 	"github.com/edgelesssys/continuum/internal/oss/openai"
+	"github.com/edgelesssys/continuum/internal/oss/requestid"
+	"github.com/edgelesssys/continuum/internal/usagecollector"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -93,6 +95,76 @@ func TestForwardEncrypted(t *testing.T) {
 			require.NoError(err)
 			require.NoError(ds.Body.Close())
 			assert.Equal(tc.expectedPlaintext, plainResp)
+		})
+	}
+}
+
+func TestWorkloadHeaders(t *testing.T) {
+	secret := bytes.Repeat([]byte{0x01}, 32)
+	dropped := map[string]string{
+		"X-Session-ID":                          "session",
+		"X-Vllm-Priority":                       "-100",
+		"X-Data-Parallel-Rank":                  "1",
+		"User-Agent":                            "client/1.0",
+		"Authorization":                         "Bearer key",
+		"Traceparent":                           "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01",
+		usagecollector.PrivatemodeUsageIDHeader: "usage",
+	}
+	cases := map[string]struct {
+		forward  func(f Forwarder, r *http.Request, mutator forwarder.RequestMutator)
+		buildReq func(t *testing.T) *http.Request
+	}{
+		"encrypted": {
+			forward: func(f Forwarder, r *http.Request, mutator forwarder.RequestMutator) {
+				f.ForwardEncrypted(httptest.NewRecorder(), r, mutator, forwarder.PassthroughResponseMapper)
+			},
+			buildReq: func(t *testing.T) *http.Request {
+				r, _ := buildEncryptedRequest(t, secret, `{"model":"gpt"}`, "/v1/chat/completions")
+				return r
+			},
+		},
+		"plain": {
+			forward: func(f Forwarder, r *http.Request, mutator forwarder.RequestMutator) {
+				f.ForwardPlain(httptest.NewRecorder(), r, mutator, forwarder.PassthroughResponseMapper)
+			},
+			buildReq: func(t *testing.T) *http.Request {
+				r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/chat/completions", strings.NewReader(`{}`))
+				r.Header.Set("Content-Type", "application/json")
+				return r
+			},
+		},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			require := require.New(t)
+			assert := assert.New(t)
+
+			r := tc.buildReq(t)
+			r.Header.Set("Accept", "text/event-stream")
+			r.Header.Set(requestid.Header, "request")
+			for h, v := range dropped {
+				r.Header.Set(h, v)
+			}
+
+			plainForwarder := &fakePlainForwarder{}
+			// The adapter's mutator still sees every header.
+			mutator := func(r *http.Request) error {
+				for h, v := range dropped {
+					assert.Equal(v, r.Header.Get(h), h)
+				}
+				return nil
+			}
+			tc.forward(New(plainForwarder, &fakeSecretGetter{secret: secret}), r, mutator)
+			require.True(plainForwarder.called)
+			require.NoError(plainForwarder.reqMutator(r))
+
+			assert.Equal("application/json", r.Header.Get("Content-Type"))
+			assert.Equal("text/event-stream", r.Header.Get("Accept"))
+			assert.Equal("request", r.Header.Get(requestid.Header))
+			for h := range dropped {
+				assert.Empty(r.Header.Values(h), h)
+			}
 		})
 	}
 }

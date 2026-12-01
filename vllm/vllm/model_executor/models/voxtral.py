@@ -438,11 +438,12 @@ class VoxtralForConditionalGeneration(
         tokenizer = cached_tokenizer_from_config(model_config)
         audio_config = tokenizer.instruct.audio_encoder.audio_config
 
-        # Up to 39min work, but depending on text length potentially less so
-        # keep it safe at 30min.
-        # Adding 1s to keep the chunk size around 30min when applying a split
-        # window of 2s.
-        max_audio_clip_s = 30 * 60 + 1
+        # Split long audio into 5 min chunks, each its own request. Voxtral fits
+        # up to ~39 min in its context, but transcription quality already
+        # degrades beyond ~7 min of audio due to small numerical errors in the
+        # audio encoding. The extra 1s keeps chunks near 5 min with the 2s split
+        # window.
+        max_audio_clip_s = 5 * 60 + 1
         sample_rate = audio_config.sampling_rate
         return SpeechToTextConfig(
             max_audio_clip_s=max_audio_clip_s,

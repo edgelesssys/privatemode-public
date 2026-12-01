@@ -11,7 +11,7 @@ buildGo127Module {
     "go.sum"
   ];
 
-  vendorHash = "sha256-nNKCt+22IynoJI0YRuBtV4fY2RbbH04DvmDHaZZuoKM=";
+  vendorHash = "sha256-Sl7d3xhL1YJlUz9LZxqMSSF+JpfrXgdBrI6BK8J+QS4=";
 
   doCheck = false;
 

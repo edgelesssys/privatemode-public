@@ -5,6 +5,7 @@ NVIDIA GPUs.
 package attestation
 
 import (
+	"bytes"
 	"crypto/ecdsa"
 	"crypto/sha512"
 	"crypto/x509"
@@ -91,9 +92,10 @@ type MeasurementRecord struct {
 	Measurement DMTFMeasurement
 }
 
-// OpaqueData of the NVIDIA Hopper GPU attestation report.
-// The structure of the data in this field is as follows:
-// [DataType(2 bytes)|DataSize(2 bytes)|Data(DataSize bytes)][DataType(2 bytes)|DataSize(2 bytes)|Data(DataSize bytes)]...
+// OpaqueData of the NVIDIA GPU attestation report.
+// Entries contain DataType, DataValueType, DataSize and Data, following a
+// 12-byte NVDAOD header.
+// See https://docs.nvidia.com/attestation/specs/latest/opaque-data-format.html.
 type OpaqueData struct {
 	MeasurementCount []uint32
 	Fields           map[OpaqueFieldID]any
@@ -188,7 +190,7 @@ func (r *Report) ChipInfo() string {
 // VBIOSVersion returns the VBIOS version in the format "XX.XX.XX.XX".
 func (r *Report) VBIOSVersion() (string, error) {
 	opaqueFieldVBIOS, ok := r.SPDMResponse.OpaqueData.Fields[OpaqueFieldIDVbiosVersion].([]byte)
-	if !ok {
+	if !ok || len(opaqueFieldVBIOS) != 8 {
 		return "", fmt.Errorf("invalid vbios version format")
 	}
 	vbiosSlice := make([]byte, len(opaqueFieldVBIOS))
@@ -305,10 +307,32 @@ func parseOpaqueData(data []byte) (OpaqueData, error) {
 	od.Fields = make(map[OpaqueFieldID]any)
 	od.MeasurementCount = []uint32{}
 
+	const maxMajorVersion = 2
+	const entryHeaderSize = 6
+	if len(data) < 12 || !bytes.HasPrefix(data, []byte("NVDAOD")) {
+		return OpaqueData{}, errors.New("missing or truncated NVDAOD header")
+	}
+	if profile := binary.LittleEndian.Uint16(data[6:8]); profile != 0 {
+		return OpaqueData{}, fmt.Errorf("unsupported opaque data profile %d", profile)
+	}
+	if major := data[8]; major > maxMajorVersion {
+		return OpaqueData{}, fmt.Errorf("unsupported opaque data major version %d", major)
+	}
+	// Minor and patch versions are backwards compatible. DataValueType is
+	// included in each entry header, but field values remain raw bytes.
+	data = data[12:]
+
 	for i := 0; i < len(data); {
+		if len(data)-i < entryHeaderSize {
+			return OpaqueData{}, fmt.Errorf("opaque entry header too short at offset %d", i)
+		}
 		dataType := OpaqueFieldID(binary.LittleEndian.Uint16(data[i : i+2]))
-		dataSize := binary.LittleEndian.Uint16(data[i+2 : i+4])
-		dataValue := data[i+4 : i+4+int(dataSize)]
+		dataSize := int(binary.LittleEndian.Uint16(data[i+entryHeaderSize-2 : i+entryHeaderSize]))
+		i += entryHeaderSize
+		if len(data)-i < dataSize {
+			return OpaqueData{}, fmt.Errorf("opaque field %d length %d exceeds available data", dataType, dataSize)
+		}
+		dataValue := data[i : i+dataSize]
 
 		if dataType == OpaqueFieldIDMsrscnt {
 			mc, err := parseMeasurementCount(dataValue)
@@ -317,8 +341,8 @@ func parseOpaqueData(data []byte) (OpaqueData, error) {
 			}
 			od.MeasurementCount = mc
 		}
-		od.Fields[dataType] = data[i+4 : i+4+int(dataSize)]
-		i += 4 + int(dataSize)
+		od.Fields[dataType] = dataValue
+		i += dataSize
 	}
 
 	return od, nil
@@ -366,6 +390,9 @@ func parseSPDMResponse(report []byte) (SPDMMeasurementResponseMessage, error) {
 	idx := 8
 
 	// Bytes 8 -> 8 + mrLength: Measurement Records
+	if reportLen < idx+int(mrLength) {
+		return SPDMMeasurementResponseMessage{}, errors.New("report too short for measurement records")
+	}
 	measurementRecords, err := parseMeasurementRecords(report[idx : idx+int(mrLength)])
 	if err != nil {
 		return SPDMMeasurementResponseMessage{}, fmt.Errorf("parsing measurement records: %w", err)
@@ -388,7 +415,7 @@ func parseSPDMResponse(report []byte) (SPDMMeasurementResponseMessage, error) {
 	idx += 2
 
 	// Bytes 42 + mrLength -> 42 + mrLength + opaqueLength: Opaque Data
-	if reportLen < idx+2+opaqueDataLength {
+	if reportLen < idx+opaqueDataLength {
 		return SPDMMeasurementResponseMessage{}, errors.New("report too short for opaque data")
 	}
 	opaqueData, err := parseOpaqueData(report[idx : idx+opaqueDataLength])
@@ -454,6 +481,9 @@ func parseMeasurementRecords(measurementRecordData []byte) (map[uint8]Measuremen
 		// DMTF measurement
 		dmtfMeasurementData := measurementRecordData[i+4 : i+4+int(mrLength)]
 
+		if len(dmtfMeasurementData) < 3 {
+			return nil, errors.New("DMTF measurement header too short")
+		}
 		dmtfMeasurementLength := binary.LittleEndian.Uint16(dmtfMeasurementData[1:3])
 		if len(dmtfMeasurementData) < 3+int(dmtfMeasurementLength) {
 			return nil, fmt.Errorf("DMTF measurement data length %d exceeds available data", dmtfMeasurementLength)

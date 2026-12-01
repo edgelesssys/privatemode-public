@@ -24,6 +24,10 @@ import (
 	"github.com/edgelesssys/continuum/internal/oss/secretexchange"
 )
 
+// allowedClientSAN is the identity of the only client allowed to call the user API. All user secret
+// exchanges are forwarded by the apigateway.
+const allowedClientSAN = "apigateway"
+
 // Server handles communication with users.
 type Server struct {
 	mtlsIdentity mtls.Identity
@@ -62,7 +66,7 @@ func (s *Server) Serve(ctx context.Context, endpoint string) error {
 	server := &http.Server{
 		Addr:      endpoint,
 		ErrorLog:  slog.NewLogLogger(s.log.Handler(), slog.LevelError),
-		Handler:   s.handler(),
+		Handler:   mtls.RequireClientDNSSAN(allowedClientSAN, s.handler()),
 		TLSConfig: s.mtlsIdentity.ServerConfig(),
 	}
 	return process.HTTPServeContext(ctx, server, lis, s.log)

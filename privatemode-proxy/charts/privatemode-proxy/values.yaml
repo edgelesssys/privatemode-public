@@ -5,7 +5,7 @@ podLabels: {}
 podAnnotations: {}
 initContainers: []
 image:
-  image: ghcr.io/edgelesssys/privatemode/privatemode-proxy@sha256:d3253761003c7f548b6cde7c32addc314ba15b2326a7254008cf494dcf0e83e2
+  image: ghcr.io/edgelesssys/privatemode/privatemode-proxy:v1.66.1-pre
   pullPolicy: IfNotPresent
   restartPolicy: Always
 service:

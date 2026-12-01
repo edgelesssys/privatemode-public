@@ -274,7 +274,7 @@ func (c *Client) Initialize(ctx context.Context, expectedManifest []byte) error 
 	}
 	apiHost := apiURL.Host
 
-	contrastClient := contrastsdk.New().WithSlog(c.log.WithGroup("contrast-sdk"))
+	contrastClient := contrastsdk.New("").WithSlog(c.log.WithGroup("contrast-sdk"))
 	meshCAGetter := attest.NewGetter(c.httpClient, apiHost, contrastClient, c.extraHTTPHeaders)
 	meshCAAdapter := attestedMeshCAAdapter{meshCAGetter, expectedManifest}
 	secretClient := secretclient.New(c.httpClient, apiHost, c.extraHTTPHeaders)

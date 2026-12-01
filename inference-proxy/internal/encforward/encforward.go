@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/edgelesssys/continuum/inference-proxy/internal/secrets"
 	"github.com/edgelesssys/continuum/internal/oss/compat"
@@ -18,7 +19,23 @@ import (
 	"github.com/edgelesssys/continuum/internal/oss/mutators"
 	"github.com/edgelesssys/continuum/internal/oss/oae"
 	"github.com/edgelesssys/continuum/internal/oss/persist"
+	"github.com/edgelesssys/continuum/internal/oss/requestid"
 )
+
+// workloadHeaders are the request headers forwarded to the workload. vLLM acts on some request
+// headers, such as X-Session-ID, X-Vllm-Priority and X-data-parallel-rank, so all others are dropped.
+// The proposed X-Cache-Salt header (vllm-project/vllm#57609) takes precedence over cache_salt in the
+// encrypted body, so a header set outside the TEE could move a request into another tenant's prefix cache.
+var workloadHeaders = []string{"Accept", "Content-Type", requestid.Header}
+
+func dropNonWorkloadHeaders(r *http.Request) error {
+	for name := range r.Header {
+		if !slices.ContainsFunc(workloadHeaders, func(h string) bool { return strings.EqualFold(h, name) }) {
+			delete(r.Header, name)
+		}
+	}
+	return nil
+}
 
 type authenticatedHeadersKey struct{}
 
@@ -92,7 +109,7 @@ func (e *encForwarder) ForwardPlain(
 	responseMapper forwarder.ResponseMapper,
 	opts ...forwarder.Opts,
 ) {
-	e.plainForwarder.Forward(w, r, requestMutator, responseMapper, opts...)
+	e.plainForwarder.Forward(w, r, forwarder.RequestMutatorChain(requestMutator, dropNonWorkloadHeaders), responseMapper, opts...)
 }
 
 // ForwardEncrypted decrypts the downstream request, forwards it to the upstream as plaintext, and
@@ -157,7 +174,7 @@ func (e *encForwarder) ForwardEncrypted(
 			if err := postDecryptMutator(r); err != nil {
 				return fmt.Errorf("mutating request post-decryption: %w", err)
 			}
-			return nil
+			return dropNonWorkloadHeaders(r)
 		},
 		func(resp *http.Response) (forwarder.Response, error) {
 			dsResp, err := preEncryptMapper(resp)

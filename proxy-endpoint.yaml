@@ -3,22 +3,22 @@ kind: Deployment
 metadata:
   name: privatemode-proxy
   labels:
-    helm.sh/chart: privatemode-proxy-1.65.0
+    helm.sh/chart: privatemode-proxy-1.66.0
     app.kubernetes.io/name: privatemode-proxy
-    app.kubernetes.io/instance: continuum-application-continuum-c26fa4
+    app.kubernetes.io/instance: continuum-application-continuum-18eefe
     app.kubernetes.io/managed-by: Helm
-  namespace: continuum-c26fa4
+  namespace: continuum-18eefe
 spec:
   replicas: 3
   selector:
     matchLabels:
       app.kubernetes.io/name: privatemode-proxy
-      app.kubernetes.io/instance: continuum-application-continuum-c26fa4
+      app.kubernetes.io/instance: continuum-application-continuum-18eefe
   template:
     metadata:
       labels:
         app.kubernetes.io/name: privatemode-proxy
-        app.kubernetes.io/instance: continuum-application-continuum-c26fa4
+        app.kubernetes.io/instance: continuum-application-continuum-18eefe
         privatemode.edgeless.systems/environment: production
       annotations:
         contrast.edgeless.systems/skip-initializer: "true"
@@ -42,7 +42,7 @@ spec:
                 - NET_ADMIN
       containers:
         - name: privatemode-proxy
-          image: "ghcr.io/edgelesssys/privatemode/privatemode-proxy:v1.65.0@sha256:ba4a282f6f47a69ac0292558ab3ddbab512cf02df41fdb826ff6a1f11a8f897b"
+          image: "ghcr.io/edgelesssys/privatemode/privatemode-proxy:v1.66.0@sha256:7b23d8ad37513cc4f0d5ddb1534d7707cbbfa07426e129d1d8f3b78babb7218c"
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
@@ -68,19 +68,24 @@ spec:
           args:
             - "--api-key=@/etc/apiKey/apiKey"
             - "--api-key-fallback=never"
-            - "--api-endpoint=api.privatemode.ai:443"
+            - "--api-endpoint=18eefe.api.privatemode.ai:443"
             - "--port=8080"
             - "--cors-allowed-origins=*"
             - "--tls-cert-path=/etc/tls/tls.crt"
             - "--tls-key-path=/etc/tls/tls.key"
+            - "--insecure-api-connection=true"
             - "--disable-prompt-cache=false"
             - "--prompt-cache-salt=api-key"
+            - --manifest-path=/etc/manifest/manifest.json
           volumeMounts:
             - name: tls-certs
               mountPath: /etc/tls
               readOnly: true
             - name: apikey
               mountPath: /etc/apiKey
+              readOnly: true
+            - mountPath: /etc/manifest
+              name: manifest
               readOnly: true
           resources: {}
       volumes:
@@ -90,6 +95,9 @@ spec:
         - name: apikey
           secret:
             secretName: privatemode-api-key
+        - configMap:
+            name: privatemode-proxy-manifest
+          name: manifest
       nodeSelector:
         kubernetes.io/arch: amd64
       tolerations: []

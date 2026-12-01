@@ -18,6 +18,10 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
+// allowedClientSAN is the identity of the only client allowed to send requests. The apigateway
+// forwards all user inference requests and sends heartbeats.
+const allowedClientSAN = "apigateway"
+
 // Server implements the user facing HTTP REST server.
 type Server struct {
 	adapters     []adapter.InferenceAdapter
@@ -77,6 +81,8 @@ func (s *Server) Serve(ctx context.Context, listener net.Listener) error {
 	handler = middleware.LogRequestSummary(handler, s.log, true)
 
 	handler = s.addRequestID(handler)
+
+	handler = mtls.RequireClientDNSSAN(allowedClientSAN, handler)
 
 	server := &http.Server{
 		Addr:      listener.Addr().String(),

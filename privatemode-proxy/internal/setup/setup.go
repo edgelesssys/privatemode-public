@@ -28,7 +28,7 @@ const (
 
 // SecretManager sets up the secret manager for the Contrast deployment.
 func SecretManager(ctx context.Context, flags Flags, httpClient *http.Client, log *slog.Logger) (*secretmanager.SecretManager, func() string, error) {
-	contrastClient := contrastsdk.New().
+	contrastClient := contrastsdk.New("").
 		WithSlog(log.With("component", "contrast-client")).
 		WithFSStore(afero.NewBasePathFs(afero.NewOsFs(), filepath.Join(flags.Workspace, contrastSubDir)))
 

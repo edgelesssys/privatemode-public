@@ -30,16 +30,13 @@ from vllm.entrypoints.serve.engine.protocol import ErrorResponse, UsageInfo
 from vllm.entrypoints.serve.engine.typing import SpeechToTextRequest
 from vllm.entrypoints.serve.utils.api_utils import get_max_tokens
 from vllm.entrypoints.serve.utils.request_logger import RequestLogger
-from vllm.exceptions import VLLMValidationError
+from vllm.exceptions import VLLMServerError, VLLMValidationError
 from vllm.inputs import EncoderDecoderInput, EngineInput, PromptType, TokensPrompt
 from vllm.logger import init_logger
 from vllm.logprobs import FlatLogprobs, Logprob
 from vllm.model_executor.models import SupportsTranscription
 from vllm.multimodal.audio import get_audio_duration, split_audio
-from vllm.multimodal.media.audio_lockdown import (
-    allowed_audio_formats_and_codecs,
-    load_audio_lockdown,
-)
+from vllm.multimodal.media.audio_lockdown import audio_decoder, load_audio_lockdown
 from vllm.outputs import RequestOutput
 from vllm.renderers.inputs import DictPrompt
 from vllm.renderers.inputs.preprocess import parse_enc_dec_prompt, parse_model_prompt
@@ -123,7 +120,6 @@ def _token_ids_to_token_strs(
     Raises an exception if the tokenizer doesn't expose a callable
     `convert_ids_to_tokens`, or if conversion fails to align.
     """
-
     convert_attr = getattr(tokenizer, "convert_ids_to_tokens", None)
     if not callable(convert_attr):
         raise ValueError(
@@ -175,7 +171,6 @@ def _parse_verbose_json_voxtral(
 
     Returns (start, end, text, token_ids, indices_in_token_ids_list) segments.
     """
-
     n = min(len(token_strs), len(token_ids))
 
     def _parse_timestamp_seconds(ts_text: str) -> float | None:
@@ -311,7 +306,7 @@ class SpeechToTextBaseServing(GenerateBaseServing):
 
         self.max_audio_decode_duration_s: int = envs.VLLM_MAX_AUDIO_DECODE_DURATION_S
         self.max_audio_decode_bytes: int = envs.VLLM_MAX_AUDIO_DECODE_BYTES
-        allowed_audio_formats_and_codecs()  # fail at startup on a bad allowlist
+        audio_decoder()  # fail at startup on a bad allowlist or decoder
         if self.model_cls.supports_segment_timestamp:
             self.tokenizer = cast(
                 PreTrainedTokenizerBase,
@@ -363,7 +358,7 @@ class SpeechToTextBaseServing(GenerateBaseServing):
                 max_duration_s=self.max_audio_decode_duration_s,
                 max_decode_bytes=self.max_audio_decode_bytes,
             )
-        except ValueError:
+        except (ValueError, VLLMServerError):
             raise
         except Exception as exc:
             raise ValueError("Invalid or unsupported audio file.") from exc

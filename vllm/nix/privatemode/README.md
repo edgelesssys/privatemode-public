@@ -57,7 +57,8 @@ archive, not its already-built CUDA, Rust or Python dependencies.
 The normal package outputs are `vllm.bin` (the serving environment) and
 `vllm.image` (a zstd-compressed Docker archive). Intermediate outputs
 `src`, `buildEnvironment`, `cudaExtensions`, `rustArtifacts` and `pythonWheel`
-allow inspecting and rebuilding individual stages.
+allow inspecting and rebuilding individual stages. `guestLibs`, `guestModule`,
+`guestAot` and `audioDecoderWheel` are the stages of the Wasm audio decoder.
 
 Both vLLM images are built and published separately from the regular container
 image CI. After qualification, set `workloads.image.version` and
@@ -115,8 +116,10 @@ Consumers must pin both the fork revision and its NAR hash.
    rm -r "$temporary"
    ```
 
-3. Review the FlashInfer cubin URL, NIXL release and CUDA-specific media wheel
-   pins before resolving the serving lock:
+3. Review the FlashInfer cubin URL, NIXL release, CUDA-specific media wheel
+   pins and the Wasmtime wheel URL before resolving the serving lock. Bump
+   Wasmtime on its security releases; the audio decoder's `.cwasm` is
+   recompiled with the locked wheel.
 
    ```sh
    .venv/bin/python nix/privatemode/update-runtime-lock.py 0.32.0

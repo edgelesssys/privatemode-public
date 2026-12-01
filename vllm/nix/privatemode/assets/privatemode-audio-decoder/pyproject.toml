@@ -1,0 +1,27 @@
+[build-system]
+# setuptools chosen because already in the image and the package is installed with
+# `--no-build-isolation`.
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "privatemode-audio-decoder"
+version = "0.1.0"
+description = "Decodes untrusted audio uploads with FFmpeg in a WebAssembly sandbox"
+requires-python = ">=3.10"
+# Installed with --offline: declared dependencies must already be present in the image.
+# Unpinned here; a wheel shipping a .cwasm must pin "wasmtime" to the exact version
+# that compiled it.
+dependencies = [
+    "numpy",
+    "wasmtime",
+]
+
+[dependency-groups]
+dev = ["pytest"]
+
+[tool.setuptools]
+packages = ["privatemode_audio_decoder"]
+
+[tool.setuptools.package-data]
+privatemode_audio_decoder = ["decode.wasm", "decode.*.cwasm"]
