@@ -1,9 +1,5 @@
-# Copyright Edgeless Systems GmbH.
-# Copyright contributors to the vLLM project.
-#
-# Based on Apache-2.0 licensed code from vLLM.
-# Modifications by Edgeless Systems GmbH are proprietary.
-# See LICENSE and vllm/LICENSE.upstream
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 
 import multiprocessing
 from collections.abc import Sequence
@@ -56,13 +52,13 @@ def is_uva_available() -> bool:
     """Check if Unified Virtual Addressing (UVA) is available."""
     from vllm.platforms import current_platform
 
-    # Under GPU Confidential Computing the device cannot read pinned host
-    # memory, and Privatemode always runs under it: UVA is off except on the
-    # CPU backend, where host memory is device memory.
-    # Cost: StagedWriteTensor's UVA tensors move to the GPU, mainly the V2
-    # runner's all_token_ids (max_num_seqs x max_model_len x 4 B per GPU,
-    # ~2 GiB for GLM-5.3), taken from the KV cache.
-    return current_platform.is_cpu()
+    if current_platform.is_cpu():
+        return True
+    # UVA requires pinned memory. Under NVIDIA Confidential Computing the
+    # device-side view of pinned host memory is not coherent (the GPU reads a
+    # stale snapshot), so treat UVA as unavailable and fall back to explicit
+    # copies (see vllm.v1.conf_compute_utils).
+    return is_pin_memory_available() and not current_platform.is_confidential_compute()
 
 
 @cache

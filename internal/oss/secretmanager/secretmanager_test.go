@@ -6,6 +6,7 @@ package secretmanager
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"sync"
 	"testing"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/edgelesssys/continuum/internal/oss/auth"
+	"github.com/edgelesssys/continuum/internal/oss/httpapi"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -23,9 +25,8 @@ func TestGetSecretUpdatesAfterLifetime(t *testing.T) {
 		require := require.New(t)
 
 		mock := &updateCounter{}
-		sut := New(mock.UpdateFn)
+		sut := New(mock.UpdateFn, auth.APIKey("apikey"))
 		ctx := t.Context()
-		require.NoError(sut.OfferCredential(ctx, auth.APIKey("apikey")))
 
 		secret, err := sut.LatestSecret(ctx)
 		require.NoError(err)
@@ -55,10 +56,10 @@ func TestGetSecretUpdatesAfterLifetime(t *testing.T) {
 }
 
 func TestRun(t *testing.T) {
-	t.Run("waits for a credential and refreshes at expiration", func(t *testing.T) {
+	t.Run("waits for the first successful exchange and refreshes before expiration", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			mock := &updateCounter{}
-			sut := New(mock.UpdateFn)
+			sut := New(mock.UpdateFn, auth.APIKey("apikey"))
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			go sut.Run(ctx, slog.New(slog.DiscardHandler))
@@ -66,18 +67,28 @@ func TestRun(t *testing.T) {
 			synctest.Wait()
 			require.Zero(t, mock.calls())
 
-			sut.SetCredential(auth.APIKey("apikey"))
+			updateErr := errors.New("initial exchange failed")
+			mock.setError(updateErr)
+			_, err := sut.LatestSecret(ctx)
+			require.ErrorIs(t, err, updateErr)
+			time.Sleep(time.Minute)
 			synctest.Wait()
 			require.Equal(t, 1, mock.calls())
+
+			mock.setError(nil)
+			_, err = sut.LatestSecret(ctx)
+			require.NoError(t, err)
+			synctest.Wait()
+			require.Equal(t, 2, mock.calls())
 			require.Equal(t, auth.APIKey("apikey"), mock.lastCredential())
 
-			time.Sleep(secretLifetime - secretRefreshBuffer - time.Nanosecond)
+			time.Sleep(45*time.Minute - time.Nanosecond)
 			synctest.Wait()
-			require.Equal(t, 1, mock.calls())
+			require.Equal(t, 2, mock.calls())
 
 			time.Sleep(time.Nanosecond)
 			synctest.Wait()
-			require.Equal(t, 2, mock.calls())
+			require.Equal(t, 3, mock.calls())
 			require.Equal(t, auth.APIKey("apikey"), mock.lastCredential())
 		})
 	})
@@ -86,11 +97,11 @@ func TestRun(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			updateErr := errors.New("update failed")
 			mock := &updateCounter{}
-			mock.setError(updateErr)
-			sut := New(mock.UpdateFn)
-			sut.SetCredential(auth.APIKey("apikey"))
+			sut := New(mock.UpdateFn, auth.APIKey("apikey"))
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
+			_, err := sut.LatestSecret(ctx)
+			require.NoError(t, err)
 			go sut.Run(ctx, slog.New(slog.DiscardHandler))
 			synctest.Wait()
 			require.Equal(t, 1, mock.calls())
@@ -99,13 +110,14 @@ func TestRun(t *testing.T) {
 				wait time.Duration
 				err  error
 			}{
+				{45 * time.Minute, updateErr},
 				{5 * time.Second, updateErr},
 				{10 * time.Second, updateErr},
 				{20 * time.Second, updateErr},
 				{40 * time.Second, updateErr},
 				{60 * time.Second, updateErr},
 				{60 * time.Second, nil},
-				{secretLifetime - secretRefreshBuffer, updateErr},
+				{45 * time.Minute, updateErr},
 				{5 * time.Second, nil},
 			} {
 				mock.setError(step.err)
@@ -120,10 +132,15 @@ func TestRun(t *testing.T) {
 		})
 	})
 
-	for _, state := range []string{"waiting for credential", "waiting for expiration", "backing off", "updating"} {
+	for _, state := range []string{"waiting for initial secret", "waiting for refresh", "backing off", "updating"} {
 		t.Run("cancellation while "+state, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
+				first := true
 				sut := New(func(ctx context.Context, _ auth.Credential) (string, []byte, error) {
+					if first {
+						first = false
+						return "secret", []byte("data"), nil
+					}
 					switch state {
 					case "backing off":
 						return "", nil, errors.New("update failed")
@@ -133,9 +150,10 @@ func TestRun(t *testing.T) {
 					default:
 						return "secret", []byte("data"), nil
 					}
-				})
-				if state != "waiting for credential" {
-					sut.SetCredential(auth.APIKey("apikey"))
+				}, auth.APIKey("apikey"))
+				if state != "waiting for initial secret" {
+					_, err := sut.LatestSecret(t.Context())
+					require.NoError(t, err)
 				}
 				ctx, cancel := context.WithCancel(t.Context())
 				defer cancel()
@@ -145,6 +163,10 @@ func TestRun(t *testing.T) {
 					close(done)
 				}()
 				synctest.Wait()
+				if state == "backing off" || state == "updating" {
+					time.Sleep(40 * time.Minute)
+					synctest.Wait()
+				}
 				select {
 				case <-done:
 					t.Fatal("Run returned before cancellation")
@@ -163,13 +185,158 @@ func TestRun(t *testing.T) {
 	}
 }
 
+func TestBackgroundRefreshKeepsValidSecretAvailable(t *testing.T) {
+	for _, fail := range []bool{false, true} {
+		t.Run(fmt.Sprintf("refresh fails=%t", fail), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				release := make(chan struct{})
+				unblock := sync.OnceFunc(func() { close(release) })
+				defer unblock()
+				calls := 0
+				sut := New(func(context.Context, auth.Credential) (string, []byte, error) {
+					calls++
+					if calls == 1 {
+						return "initial", []byte("initial data"), nil
+					}
+					if calls == 2 {
+						<-release
+						if fail {
+							return "", nil, errors.New("refresh failed")
+						}
+					}
+					return "refreshed", []byte("refreshed data"), nil
+				}, auth.APIKey("key"))
+				initial, err := sut.LatestSecret(t.Context())
+				require.NoError(t, err)
+				require.WithinDuration(t, time.Now().Add(50*time.Minute), initial.ExpirationDate, 0)
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				go sut.Run(ctx, slog.New(slog.DiscardHandler))
+				time.Sleep(45 * time.Minute)
+				synctest.Wait()
+
+				read := make(chan Secret, 1)
+				go func() {
+					// Reapplying the same credential must not invalidate the in-flight refresh.
+					sut.SetCredential(auth.APIKey("key"))
+					secret, err := sut.LatestSecret(t.Context())
+					assert.NoError(t, err)
+					read <- secret
+				}()
+				synctest.Wait()
+				select {
+				case secret := <-read:
+					require.Equal(t, initial, secret)
+				default:
+					t.Fatal("valid secret read blocked on background refresh")
+				}
+
+				unblock()
+				synctest.Wait()
+				if fail {
+					secret, err := sut.LatestSecret(t.Context())
+					require.NoError(t, err)
+					require.Equal(t, initial, secret)
+					time.Sleep(5 * time.Second)
+					synctest.Wait()
+				}
+				secret, err := sut.LatestSecret(t.Context())
+				require.NoError(t, err)
+				require.Equal(t, "refreshed", secret.ID)
+				require.Equal(t, []byte("refreshed data"), secret.Data)
+			})
+		})
+	}
+}
+
+func TestExpiredSecretWaiters(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		unblock := sync.OnceFunc(func() { close(release) })
+		defer unblock()
+		calls := 0
+		sut := New(func(context.Context, auth.Credential) (string, []byte, error) {
+			calls++
+			if calls == 1 {
+				return "initial", nil, nil
+			}
+			<-release
+			return "replacement", []byte("new data"), nil
+		}, auth.APIKey("key"))
+		_, err := sut.LatestSecret(t.Context())
+		require.NoError(t, err)
+		time.Sleep(50 * time.Minute)
+		results := make(chan Secret, 5)
+		for range cap(results) {
+			go func() {
+				secret, err := sut.LatestSecret(t.Context())
+				assert.NoError(t, err)
+				results <- secret
+			}()
+		}
+		synctest.Wait()
+		require.Empty(t, results, "expired secrets must not be returned")
+
+		for _, wait := range []func(context.Context) error{
+			func(ctx context.Context) error {
+				_, err := sut.LatestSecret(ctx)
+				return err
+			},
+			sut.ForceUpdate,
+		} {
+			ctx, cancel := context.WithCancel(t.Context())
+			done := make(chan error, 1)
+			go func() { done <- wait(ctx) }()
+			synctest.Wait()
+			cancel()
+			synctest.Wait()
+			select {
+			case err := <-done:
+				require.ErrorIs(t, err, context.Canceled)
+			default:
+				t.Fatal("cancelled waiter did not return")
+			}
+		}
+
+		unblock()
+		synctest.Wait()
+		require.Len(t, results, cap(results))
+		for range cap(results) {
+			secret := <-results
+			require.Equal(t, "replacement", secret.ID)
+			require.Equal(t, []byte("new data"), secret.Data)
+		}
+		require.Equal(t, 2, calls, "concurrent readers must share a refresh")
+		require.NoError(t, sut.ForceUpdate(t.Context()))
+		require.Equal(t, 3, calls, "forced updates must not reuse the cached secret")
+	})
+}
+
+func TestUnauthorizedRefresh(t *testing.T) {
+	unauthorized := false
+	sut := New(func(context.Context, auth.Credential) (string, []byte, error) {
+		if unauthorized {
+			return "", nil, httpapi.ErrUnauthorized
+		}
+		return "initial", nil, nil
+	}, auth.APIKey("key"))
+	_, err := sut.LatestSecret(t.Context())
+	require.NoError(t, err)
+
+	unauthorized = true
+	require.ErrorIs(t, sut.ForceUpdate(t.Context()), httpapi.ErrUnauthorized)
+	secret, err := sut.LatestSecret(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, "initial", secret.ID)
+}
+
 func TestSetCredential(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		assert := assert.New(t)
 		require := require.New(t)
 
 		mock := &updateCounter{}
-		sut := New(mock.UpdateFn)
+		sut := New(mock.UpdateFn, auth.Credential{})
 		ctx := t.Context()
 
 		// Without a credential, no secret can be obtained.
@@ -186,7 +353,7 @@ func TestSetCredential(t *testing.T) {
 		assert.Equal(1, mock.calls())
 		assert.Equal(auth.APIKey("first"), mock.lastCredential())
 
-		// Unlike OfferCredential, SetCredential overwrites an already-set credential.
+		// Replacing the credential affects the next secret update.
 		sut.SetCredential(auth.APIKey("second"))
 		require.NoError(sut.ForceUpdate(ctx))
 		assert.Equal(2, mock.calls())

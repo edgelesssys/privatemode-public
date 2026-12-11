@@ -51,15 +51,13 @@ func TestSecretManagerManifestLog(t *testing.T) {
 				caUpdater: ca,
 				log:       log,
 			}
-			sm := newSecretManager(updater.New(client, adapter, log), adapter.CurrentManifest, logger)
-			err = sm.OfferCredential(t.Context(), auth.APIKey("test-key"))
+			sm := newSecretManager(updater.New(client, adapter, log), adapter.CurrentManifest, logger, auth.APIKey("test-key"))
+			secret, err := sm.LatestSecret(t.Context())
 			if stage != "success" {
 				require.ErrorIs(err, failure)
 				assertNoManifestLog()
 				return
 			}
-			require.NoError(err)
-			secret, err := sm.LatestSecret(t.Context())
 			require.NoError(err)
 			require.Equal("exchanged-secret", secret.ID)
 			require.Equal([]byte("secret-data"), secret.Data)

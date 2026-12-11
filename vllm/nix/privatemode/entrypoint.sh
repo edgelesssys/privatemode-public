@@ -3,6 +3,10 @@
 # PRIVATEMODE_* bootstrap settings, this also supports standalone vLLM CLI use.
 set -euo pipefail
 
+# Privatemode GPUs run in NVIDIA Confidential Computing mode. Forcing it keeps vLLM
+# off pinned UVA buffers, which read zeros there, if NVML detection fails.
+export VLLM_CONFIDENTIAL_COMPUTE=1
+
 if [[ -n ${PRIVATEMODE_SHM_SIZE:-} ]]; then
   mount -o "remount,size=$PRIVATEMODE_SHM_SIZE" /dev/shm
 fi
@@ -14,6 +18,9 @@ if [[ -n ${PRIVATEMODE_START_MARKER:-} ]]; then
   # The per-model emptyDir replaces the image's sticky /tmp.
   chmod 1777 /tmp
 fi
+
+# Fails before vLLM starts if vLLM ignores the override above.
+python3 -I /usr/share/vllm/assets/check_confidential_compute.py
 
 if [[ ${PRIVATEMODE_DEV:-0} == 1 ]]; then
   printf 'vllm' >start.sh

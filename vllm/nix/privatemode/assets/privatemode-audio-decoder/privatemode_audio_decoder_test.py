@@ -203,8 +203,10 @@ def test_time_limit_stops_real_decode(decoder):
             16000,
             {},
             "invalid",
-            "Audio is invalid or not one of the supported formats: aac, flac, m4a, "
-            "mp3, mp4, mpeg, mpga, ogg, wav, webm.",
+            (
+                "Audio is invalid or not one of the supported formats: aac, flac, m4a, "
+                "mp3, mp4, mpeg, mpga, ogg, wav, webm."
+            ),
         ),
         (b"", 16000, {}, "invalid", None),
         (
@@ -247,7 +249,7 @@ def test_time_limit_stops_real_decode(decoder):
             16000,
             {"limits": Limits(max_memory_bytes=8 << 20)},
             "out_of_memory",
-            "Audio decode exceeded the memory limit.",
+            "Audio decoding exceeded the memory limit.",
         ),
         (
             _wav_f32(np.array([0.0, np.nan, 0.5] * 100), 8000),
@@ -414,11 +416,23 @@ def _host_items(layout: struct.Struct) -> list[tuple[str, int]]:
 
 
 def test_struct_layouts_match_abi():
-    """Field types, offsets and sizes match abi.h; policy fields also by name."""
+    """abi.h matches the host's struct layouts, policy fields and statuses."""
     abi = Path(__file__).parent / "guest" / "abi.h"
     if not abi.exists():
         pytest.skip(f"{abi} not found; run from the package source tree.")
-    structs = _abi_structs(abi.read_text())
+    text = abi.read_text()
+    start = text.index("enum dec_status {")
+    statuses = [
+        line.split("//")[0].strip(" ,").split(" = ")
+        for line in text[start : text.index("};", start)].splitlines()
+        if line.strip().startswith("DEC_")
+    ]
+    # The host never sends a malformed policy; DEC_BAD_POLICY is a SandboxError.
+    assert statuses == [
+        [f"DEC_{reason.upper()}", str(i)]
+        for i, reason in enumerate((*_decoder._REASONS, "bad_policy"))
+    ]
+    structs = _abi_structs(text)
     for name, layout in [
         ("dec_policy", _decoder._POLICY),
         ("dec_result", _decoder._RESULT),
@@ -455,13 +469,27 @@ def test_struct_layouts_match_abi():
     [
         {"max_memory_bytes": (3 << 30) + 1},
         {"max_memory_bytes": 0},
+        {"max_memory_bytes": float(1 << 30)},
+        {"max_memory_bytes": True},
+        {"max_time_s": 0},
         {"max_time_s": float("inf")},
+        {"max_time_s": 86_401},
+        {"max_time_s": float("nan")},
+        {"max_time_s": True},
         {"max_duration_s": float("nan")},
+        {"max_duration_s": -1},
+        {"max_duration_s": "600"},
+        {"max_decode_bytes": 1.5},
+        {"max_decode_bytes": False},
     ],
 )
 def test_invalid_limits_are_rejected(kwargs):
     with pytest.raises(ValueError):
         Limits(**kwargs)
+
+
+def test_limits_accept_their_upper_bounds():
+    Limits(max_time_s=86_400, max_memory_bytes=3 << 30)
 
 
 def test_concurrent_decodes_match_sequential(decoder):
@@ -836,6 +864,34 @@ def test_wasm_stack_overflow_is_sandbox_error(tmp_path, use_dir):
         decoder.decode(b"x", None)
 
 
+def test_foreign_host_exception_is_a_sandbox_error(tmp_path, use_dir, monkeypatch):
+    """wasmtime-py may raise another guest's host exception in place of a trap."""
+
+    class Foreign(ValueError):
+        pass
+
+    decoder = _stub_decoder(tmp_path, use_dir, body="(unreachable)")
+    monkeypatch.setattr(wasmtime._func, "LAST_EXCEPTION", Foreign("secret"))
+    with pytest.raises(SandboxError, match="cause was lost") as e:
+        decoder.decode(b"x", None)
+    assert e.value.__cause__ is None
+
+
+def test_host_fault_in_guest_call_is_not_a_sandbox_error(
+    tmp_path, use_dir, monkeypatch
+):
+    class Fault(Exception):
+        pass
+
+    def fault(*args):
+        raise Fault
+
+    decoder = _stub_decoder(tmp_path, use_dir)
+    monkeypatch.setattr(wasmtime.Func, "__call__", fault)
+    with pytest.raises(Fault):
+        decoder.decode(b"x", None)
+
+
 _PROC_EXIT = '(import "wasi_snapshot_preview1" "proc_exit" (func $exit (param i32)))'
 
 
@@ -889,8 +945,10 @@ def test_wasi_out_pointer_out_of_bounds_is_sandbox_error(tmp_path, use_dir, poin
 @pytest.mark.parametrize(
     "imports",
     [
-        '(import "wasi_snapshot_preview1" "sock_accept" '
-        "(func (param i32 i32 i32) (result i32)))",
+        (
+            '(import "wasi_snapshot_preview1" "sock_accept" '
+            "(func (param i32 i32 i32) (result i32)))"
+        ),
         '(import "wasi_snapshot_preview1" "fd_close" (func (param i64) (result i32)))',
         '(import "env" "f" (func))',
     ],
@@ -898,6 +956,37 @@ def test_wasi_out_pointer_out_of_bounds_is_sandbox_error(tmp_path, use_dir, poin
 def test_import_outside_fixed_list_fails_startup(tmp_path, use_dir, imports):
     with pytest.raises(RuntimeError, match="Cannot run the audio decoder"):
         _stub_decoder(tmp_path, use_dir, imports=imports)
+
+
+_INIT_EXPORTS = '(memory (export "memory") 1) (func (export "_initialize"))'
+_ALLOC_CHECK_EXPORTS = (
+    '(func (export "alloc") (param i32) (result i32) (i32.const 0)) '
+    '(func (export "check_policy") (param i32 i32) (result i32) (i32.const 0))'
+)
+
+
+@pytest.mark.parametrize(
+    ("exports", "match"),
+    [
+        ('(func (export "_initialize"))', "exports no memory"),
+        (_INIT_EXPORTS, "alloc is missing"),
+        (
+            (
+                f"{_INIT_EXPORTS} {_ALLOC_CHECK_EXPORTS} "
+                '(func (export "decode") (param i32 i32 i32 i32 i32) (result i32) '
+                "(i32.const 0))"
+            ),
+            "decode is missing or mistyped",
+        ),
+    ],
+    ids=["memory", "missing", "mistyped"],
+)
+def test_missing_or_mistyped_export_fails_startup(tmp_path, use_dir, exports, match):
+    wasm = wasmtime.wat2wasm(f"(module {exports})")
+    (tmp_path / _decoder.WASM_FILE).write_bytes(wasm)
+    use_dir(tmp_path)
+    with pytest.raises(RuntimeError, match=f"Cannot run the audio decoder.*{match}"):
+        Decoder(aot="off")
 
 
 def test_missing_module_fails_startup(tmp_path, use_dir):
@@ -970,3 +1059,42 @@ def test_ticker_thread_exits_with_decoder(module_dir, use_dir):
     del decoder
     ticker.join(timeout=1)
     assert not ticker.is_alive()
+
+
+_FORK_WITH_TICKER_LOCK_HELD = """
+import os, signal, sys, threading
+from pathlib import Path
+from privatemode_audio_decoder import Decoder, _decoder
+_decoder._MODULE_DIR = Path(sys.argv[1])
+decoder = Decoder(aot="require")
+held, release = threading.Event(), threading.Event()
+def hold():
+    with decoder._ticker._cond:
+        held.set()
+        release.wait()
+threading.Thread(target=hold).start()
+held.wait()
+if os.fork() == 0:
+    signal.alarm(10)
+    sys.exit(0)
+release.set()
+sys.exit(os.waitstatus_to_exitcode(os.wait()[1]))
+"""
+
+
+def test_forked_child_exits_while_ticker_lock_is_held(module_dir):
+    """A fork may copy the ticker's lock held by another thread; the child
+    still exits normally, which runs atexit."""
+    subprocess.run(
+        [
+            sys.executable,
+            "-W",
+            "ignore::DeprecationWarning",
+            "-c",
+            _FORK_WITH_TICKER_LOCK_HELD,
+            module_dir,
+        ],
+        check=True,
+        timeout=60,
+        env={**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)},
+    )

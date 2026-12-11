@@ -31,6 +31,7 @@ import (
 	"github.com/tidwall/sjson"
 
 	"github.com/edgelesssys/continuum/internal/oss/forwarder"
+	"github.com/edgelesssys/continuum/internal/oss/model"
 	"github.com/edgelesssys/continuum/internal/oss/mutators"
 	"github.com/edgelesssys/continuum/internal/oss/usage"
 )
@@ -117,11 +118,12 @@ type ModelsResponse struct {
 // Model is the response structure for an OpenAI v1/models/{model} call.
 // It is also used by [ModelsResponse].
 type Model struct {
-	ID      string   `json:"id,omitzero"`
-	Object  string   `json:"object,omitzero"`
-	Created int      `json:"created,omitzero"`
-	OwnedBy string   `json:"owned_by,omitzero"`
-	Tasks   []string `json:"tasks,omitzero"` // Custom parameter we add through the inference-proxy to differentiate workload capabilities
+	ID           string              `json:"id,omitzero"`
+	Object       string              `json:"object,omitzero"`
+	Created      int                 `json:"created,omitzero"`
+	OwnedBy      string              `json:"owned_by,omitzero"`
+	Tasks        []string            `json:"tasks,omitzero"` // Custom parameter we add through the inference-proxy to differentiate workload capabilities
+	Capabilities *model.Capabilities `json:"capabilities,omitempty"`
 }
 
 // Choice is a choice in an OpenAI chat completion call.

@@ -30,6 +30,10 @@ func TestResolve(t *testing.T) {
 			input:    "glm-flash-latest",
 			expected: "glm-5.3-flash",
 		},
+		"deepseek flash latest to current": {
+			input:    "deepseek-flash-latest",
+			expected: "deepseek-v4.1-flash",
+		},
 		"whisper short to full": {
 			input:    "whisper-large-v3",
 			expected: "openai/whisper-large-v3",

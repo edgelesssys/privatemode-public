@@ -209,7 +209,6 @@ func (a *Adapter) forwardChatCompletionsRequest(w http.ResponseWriter, r *http.R
 		forwarder.RequestMutatorChain(
 			validateAnonymousRequest,
 			mutators.StrictJSONValidator,
-			inference.EngineLimitValidator,
 			a.WatermarkEnforcer,
 			a.mutators.CacheSaltValidator,
 			a.legacyCacheSaltHasher,

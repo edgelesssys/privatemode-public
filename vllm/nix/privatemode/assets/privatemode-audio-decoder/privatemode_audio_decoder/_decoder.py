@@ -73,6 +73,12 @@ _CODEC_NAME_CHARS = frozenset(b"abcdefghijklmnopqrstuvwxyz0123456789_.")
 
 _I32 = wasmtime.ValType.i32()
 _I64 = wasmtime.ValType.i64()
+_EXPORTS = {
+    "_initialize": wasmtime.FuncType([], []),
+    "alloc": wasmtime.FuncType([_I32], [_I32]),
+    "check_policy": wasmtime.FuncType([_I32] * 2, [_I32]),
+    "decode": wasmtime.FuncType([_I32] * 5, []),
+}
 _WASI = "wasi_snapshot_preview1"
 # Every import the guest may have, with its WASI signature. Wasmtime refuses to
 # instantiate a module that imports anything else.
@@ -109,6 +115,20 @@ def _violate(cause: str) -> NoReturn:
     raise _Violation(cause)
 
 
+def _from_other_host(e: BaseException) -> bool:
+    """Whether `e` is a pending host-function exception, maybe another guest's.
+
+    wasmtime-py keeps one per process and raises it from `maybe_raise_last_exn`
+    in whichever thread next sees a trap.
+    """
+    tb = e.__traceback__
+    while tb is not None:
+        if tb.tb_frame.f_code is wasmtime._func.maybe_raise_last_exn.__code__:
+            return True
+        tb = tb.tb_next
+    return False
+
+
 def engine_config(target: str | None = None) -> wasmtime.Config:
     """The Engine config for loading and for precompiling the guest.
 
@@ -125,8 +145,9 @@ def engine_config(target: str | None = None) -> wasmtime.Config:
 
 
 def _write(caller: wasmtime.Caller, off: int, data: bytes) -> None:
-    memory = caller["memory"]
-    assert isinstance(memory, wasmtime.Memory)
+    memory = caller.get("memory")
+    if not isinstance(memory, wasmtime.Memory):
+        _violate("called WASI without exporting memory")
     off &= _U32_MAX
     if not 0 < off <= off + len(data) <= memory.data_len(caller):
         _violate("passed an out-of-bounds WASI pointer")
@@ -246,6 +267,12 @@ class _Run:
 
     Closing frees the guest's memory even while tracebacks still reference the
     Store.
+
+    Raises:
+        SandboxError: If the guest cannot be instantiated, lacks an export or
+            traps.
+        AudioRejected: If the guest exceeds the time limit.
+
     """
 
     def __init__(self, decoder: "Decoder", limits: Limits) -> None:
@@ -260,10 +287,15 @@ class _Run:
             instance = self.call(
                 decoder._linker.instantiate, self.store, decoder._module
             )
-            self._exports = instance.exports(self.store)
-            memory = self._exports["memory"]
-            assert isinstance(memory, wasmtime.Memory)
+            exports = instance.exports(self.store)
+            memory = exports.get("memory")
+            if not isinstance(memory, wasmtime.Memory):
+                raise SandboxError("Guest exports no memory.")
             self.memory = memory
+            self._funcs = {
+                name: self._func(exports.get(name), name, ty)
+                for name, ty in _EXPORTS.items()
+            }
             self.export("_initialize")
         except BaseException:
             self.store.close()
@@ -275,33 +307,52 @@ class _Run:
     def __exit__(self, *exc) -> None:
         self.store.close()
 
+    def _func(self, func, name: str, ty: wasmtime.FuncType) -> wasmtime.Func:
+        if not (
+            isinstance(func, wasmtime.Func)
+            and func.type(self.store).params == ty.params
+            and func.type(self.store).results == ty.results
+        ):
+            raise SandboxError(f"Guest export {name} is missing or mistyped.")
+        return func
+
     def call(self, func, *args):
         _violation.cause = None
         with self._ticker.running():
             try:
                 return func(*args)
             except Exception as e:
-                raise self._error(e) from e
+                if error := self._error(e):
+                    raise error from e
+                raise
 
-    def _error(self, e: Exception) -> SandboxError | AudioRejected:
+    def _error(self, e: Exception) -> SandboxError | AudioRejected | None:
+        """The error to raise for `e`; None to let a host fault pass.
+
+        Raises:
+            SandboxError: Without a cause, if `e` may be another guest's.
+
+        """
         # A WASI violation is checked first: it stays a SandboxError even when
         # the deadline passed at the same time.
         if _violation.cause:
             return SandboxError(f"Guest {_violation.cause}.")
-        if isinstance(e, _Violation):
-            return SandboxError(
+        if isinstance(e, _Violation) or _from_other_host(e):
+            raise SandboxError(
                 "Guest trapped; the cause was lost to another guest's host error."
-            )
+            ) from None
         # Only the epoch deadline raises INTERRUPT. Like the memory limit, the
         # time limit is a rejection of the input.
-        if isinstance(e, wasmtime.Trap) and e.trap_code == wasmtime.TrapCode.INTERRUPT:
-            return _rejected("time_limit", self._limits, self._policy)
-        return SandboxError(f"Guest trapped: {e}")
+        if isinstance(e, wasmtime.Trap):
+            if e.trap_code == wasmtime.TrapCode.INTERRUPT:
+                return _rejected("time_limit", self._limits, self._policy)
+            return SandboxError(f"Guest trapped: {e}")
+        if isinstance(e, wasmtime.WasmtimeError):
+            return SandboxError(f"Cannot run the guest: {e}")
+        return None
 
     def export(self, name: str, *args) -> int:
-        func = self._exports[name]
-        assert isinstance(func, wasmtime.Func)
-        return self.call(func, self.store, *args)
+        return self.call(self._funcs[name], self.store, *args)
 
     def _check_range(self, off: int, size: int) -> None:
         if not 0 < off <= off + size <= self.memory.data_len(self.store):
@@ -370,7 +421,8 @@ class Decoder:
 
     Raises:
         RuntimeError: If the module cannot be loaded, imports something the
-            host does not provide, or lacks a demuxer or decoder of `policy`.
+            host does not provide, lacks or mistypes an export, or lacks a
+            demuxer or decoder of `policy`.
 
     """
 
@@ -386,7 +438,8 @@ class Decoder:
         self._module = _load_module(self._engine, aot)
         self._linker = _linker(self._engine)
         self._ticker = _Ticker(self._engine)
-        weakref.finalize(self, self._ticker.stop)
+        # Not at exit: a fork may have copied the ticker's lock held.
+        weakref.finalize(self, self._ticker.stop).atexit = False
         self._check_policy()
 
     @property
@@ -574,7 +627,7 @@ def _rejected(
                 "Audio changes its sample rate or channel layout too often."
             ),
             "no_audio": "No audio found in the input.",
-            "out_of_memory": "Audio decode exceeded the memory limit.",
+            "out_of_memory": "Audio decoding exceeded the memory limit.",
             "time_limit": (
                 f"Audio decoding exceeded the time limit of {limits.max_time_s}s."
             ),

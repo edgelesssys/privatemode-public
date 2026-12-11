@@ -1,6 +1,5 @@
 """Policy ceiling, per-decode limits and errors."""
 
-import math
 from dataclasses import dataclass
 
 # Ceilings of `Policy`. The names are from FFmpeg.
@@ -54,6 +53,8 @@ MAX_SETUP_CHANGES = 8
 # The guest's C stack sits first in linear memory; an overflow wraps to just below
 # 4 GiB and traps only while memory cannot grow that far.
 _MAX_MEMORY_BYTES = 3 << 30
+# Far above any decode; keeps the epoch deadline exact in a u64 tick count.
+_MAX_TIME_S = 86_400
 
 
 def _check_subset(kind: str, names: tuple[str, ...], ceiling) -> None:
@@ -63,6 +64,10 @@ def _check_subset(kind: str, names: tuple[str, ...], ceiling) -> None:
         raise ValueError(
             f"Policy names unsupported {kind}s {denied}. Allowed: {', '.join(ceiling)}."
         )
+
+
+def _is_number(value: object, types: type | tuple[type, ...]) -> bool:
+    return isinstance(value, types) and not isinstance(value, bool)
 
 
 @dataclass(frozen=True)
@@ -96,8 +101,10 @@ class Limits:
     wall-clock time of the guest.
 
     Raises:
-        ValueError: If a limit is negative or NaN, the memory limit is not in
-            (0, 3 GiB], or the time limit is not positive.
+        ValueError: If `max_duration_s` is not None or a number >= 0,
+            `max_decode_bytes` not None or an integer >= 0, the memory limit
+            not an integer in (0, 3 GiB], or the time limit not a number in
+            (0, 86400] seconds.
 
     """
 
@@ -107,14 +114,24 @@ class Limits:
     max_time_s: float = 180
 
     def __post_init__(self) -> None:
-        if not (self.max_duration_s is None or self.max_duration_s >= 0):
-            raise ValueError(f"Invalid max_duration_s: {self.max_duration_s}.")
-        if not (self.max_decode_bytes is None or self.max_decode_bytes >= 0):
-            raise ValueError(f"Invalid max_decode_bytes: {self.max_decode_bytes}.")
-        if not 0 < self.max_memory_bytes <= _MAX_MEMORY_BYTES:
-            raise ValueError(f"Invalid max_memory_bytes: {self.max_memory_bytes}.")
-        if not (self.max_time_s > 0 and math.isfinite(self.max_time_s)):
-            raise ValueError(f"Invalid max_time_s: {self.max_time_s}.")
+        if self.max_duration_s is not None and not (
+            _is_number(self.max_duration_s, (int, float)) and self.max_duration_s >= 0
+        ):
+            raise ValueError(f"Invalid max_duration_s: {self.max_duration_s!r}.")
+        if self.max_decode_bytes is not None and not (
+            _is_number(self.max_decode_bytes, int) and self.max_decode_bytes >= 0
+        ):
+            raise ValueError(f"Invalid max_decode_bytes: {self.max_decode_bytes!r}.")
+        if not (
+            _is_number(self.max_memory_bytes, int)
+            and 0 < self.max_memory_bytes <= _MAX_MEMORY_BYTES
+        ):
+            raise ValueError(f"Invalid max_memory_bytes: {self.max_memory_bytes!r}.")
+        if not (
+            _is_number(self.max_time_s, (int, float))
+            and 0 < self.max_time_s <= _MAX_TIME_S
+        ):
+            raise ValueError(f"Invalid max_time_s: {self.max_time_s!r}.")
 
 
 class AudioRejected(ValueError):
@@ -131,4 +148,8 @@ class AudioRejected(ValueError):
 
 
 class SandboxError(RuntimeError):
-    """The guest trapped (not by the time limit), or returned a bad result."""
+    """A decode's guest trapped, returned an invalid result or could not be run.
+
+    Exceeding the time limit is an `AudioRejected`. `Decoder` construction
+    raises plain `RuntimeError` instead.
+    """

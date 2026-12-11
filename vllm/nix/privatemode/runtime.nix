@@ -4,7 +4,8 @@
   buildEnvironment,
   cudaToolkit,
   version,
-  guestModule,
+  audioDecoder,
+  imageDecoder,
 }:
 let
   inherit (pkgs) lib;
@@ -64,6 +65,7 @@ let
   bakedFiles = [
     "chat_template_glm-5.3.jinja"
     "chat_template_glm-5.3-flash.jinja"
+    "check_confidential_compute.py"
     "generation_config_voxtral.json"
     "gpu_memory_allocator.py"
     "restrict-vllm-network.py"
@@ -110,19 +112,19 @@ let
   # The .cwasm loads only with this exact Wasmtime: compile it with the wheel
   # the image installs, and pin the decoder wheel to it.
   wasmtime = lib.findFirst (wheel: wheel.name == "wasmtime") (throw "no wasmtime in lock") wheelLock;
-  decoderPython = pkgs.python312.withPackages (p: [
+  audioDecoderPython = pkgs.python312.withPackages (p: [
     p.numpy
     p.pytest
   ]);
   # Runs the decoder package at build time with the locked Wasmtime wheel. Its
   # manylinux libwasmtime needs libgcc_s, which only the image patches in.
   unpackWasmtime = ''
-    ${decoderPython}/bin/python -m zipfile -e ${
+    ${audioDecoderPython}/bin/python -m zipfile -e ${
       builtins.head (fetchWheels [ wasmtime ])
     } "$TMPDIR/wasmtime"
     export LD_LIBRARY_PATH=${lib.getLib pkgs.stdenv.cc.cc}/lib
   '';
-  guestAot = pkgs.runCommand "privatemode-audio-decoder-aot" { } ''
+  audioGuestAot = pkgs.runCommand "privatemode-audio-decoder-aot" { } ''
     ${unpackWasmtime}
     mkdir "$out"
     PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$TMPDIR/wasmtime:${
@@ -132,23 +134,63 @@ let
           file: file.hasExt "py"
         ) ./assets/privatemode-audio-decoder/privatemode_audio_decoder;
       }
-    }" ${decoderPython}/bin/python -m privatemode_audio_decoder.compile \
-      ${guestModule}/decode.wasm "$out/decode.x86_64-linux.cwasm"
+    }" ${audioDecoderPython}/bin/python -m privatemode_audio_decoder.compile \
+      ${audioDecoder.guestModule}/decode.wasm "$out/decode.x86_64-linux.cwasm"
   '';
   audioDecoderWheel = (pluginWheel "privatemode-audio-decoder").overrideAttrs {
     postPatch = ''
-      cp ${guestModule}/decode.wasm ${guestAot}/decode.x86_64-linux.cwasm privatemode_audio_decoder/
+      cp ${audioDecoder.guestModule}/decode.wasm ${audioGuestAot}/decode.x86_64-linux.cwasm privatemode_audio_decoder/
       substituteInPlace pyproject.toml \
         --replace-fail '"wasmtime"' '"wasmtime==${wasmtime.version}"'
       python ${./check-decoder-ceiling.py} privatemode_audio_decoder/_policy.py \
-        ${lib.escapeShellArg (builtins.toJSON guestModule.components)}
+        ${lib.escapeShellArg (builtins.toJSON audioDecoder.guestModule.components)}
     '';
     # Runs the package tests against the module files the wheel ships.
     doCheck = true;
     checkPhase = ''
       ${unpackWasmtime}
-      PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$TMPDIR/wasmtime" ${decoderPython}/bin/python \
+      PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$TMPDIR/wasmtime" ${audioDecoderPython}/bin/python \
         -m pytest -q -p no:cacheprovider privatemode_audio_decoder_test.py
+    '';
+  };
+  # The image decoder's stages, built as the audio decoder's above.
+  imageDecoderPython = pkgs.python312.withPackages (p: [
+    p.numpy
+    p.pillow
+    p.pytest
+  ]);
+  imageGuestAot = pkgs.runCommand "privatemode-image-decoder-aot" { } ''
+    ${unpackWasmtime}
+    mkdir "$out"
+    PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$TMPDIR/wasmtime:${
+      lib.fileset.toSource {
+        root = ./assets/privatemode-image-decoder;
+        fileset = lib.fileset.fileFilter (
+          file: file.hasExt "py"
+        ) ./assets/privatemode-image-decoder/privatemode_image_decoder;
+      }
+    }" ${imageDecoderPython}/bin/python -m privatemode_image_decoder.compile \
+      ${imageDecoder.guestModule}/decode.wasm "$out/decode.x86_64-linux.cwasm"
+  '';
+  imageDecoderWheel = (pluginWheel "privatemode-image-decoder").overrideAttrs {
+    postPatch = ''
+      cp ${imageDecoder.guestModule}/decode.wasm ${imageGuestAot}/decode.x86_64-linux.cwasm \
+        privatemode_image_decoder/
+      substituteInPlace pyproject.toml \
+        --replace-fail '"wasmtime"' '"wasmtime==${wasmtime.version}"'
+    ''
+    # The host's ceiling follows the guest's.
+    + lib.optionalString (!imageDecoder.deprecatedFormats) ''
+      substituteInPlace privatemode_image_decoder/_policy.py --replace-fail \
+        'DEPRECATED_FORMATS = ("TIFF", "BMP", "JPEG2000", "AVIF", "PPM", "TGA", "PCX")' \
+        'DEPRECATED_FORMATS = ()'
+    '';
+    # Runs the package tests against the module files the wheel ships.
+    doCheck = true;
+    checkPhase = ''
+      ${unpackWasmtime}
+      PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$TMPDIR/wasmtime" ${imageDecoderPython}/bin/python \
+        -m pytest -q -p no:cacheprovider privatemode_image_decoder_test.py
     '';
   };
   imageTools = [
@@ -166,8 +208,10 @@ rec {
   inherit
     statLoggerWheel
     mediaConnectorWheel
-    guestAot
+    audioGuestAot
     audioDecoderWheel
+    imageGuestAot
+    imageDecoderWheel
     ;
 
   assets = pkgs.runCommand "vllm-assets" { } ''
@@ -282,7 +326,7 @@ rec {
       uv pip install --offline --no-cache --no-deps --no-index --no-installer-metadata \
         --python ${runtimePython}/bin/python3 --prefix "$out" \
         wheels/*.whl ${pythonWheel}/*.whl ${statLoggerWheel}/*.whl ${mediaConnectorWheel}/*.whl \
-        ${audioDecoderWheel}/*.whl
+        ${audioDecoderWheel}/*.whl ${imageDecoderWheel}/*.whl
       # The universal SoundFile wheel loads libsndfile through CFFI, so
       # autoPatchelf cannot discover it. Pin the fallback to our immutable ABI.
       substituteInPlace "$out/${pkgs.python312.sitePackages}/soundfile.py" \
@@ -316,9 +360,9 @@ rec {
                        'Requires-Dist: nvidia-cutlass-dsl-libs-cu13==4.8.0'
       # Match upstream's CUDA-specific NIXL installation, without the unused
       # CUDA 12 backend. Its dispatcher selects cu13 from Torch's build version.
-      substituteInPlace "$out/${pkgs.python312.sitePackages}/nixl-1.5.0.dist-info/METADATA" \
-        --replace-fail $'Requires-Dist: nixl-cu12==1.5.0\n' "" \
-        --replace-fail $'Requires-Dist: nixl-cu12==1.5.0; extra == "cu12"\n' "" \
+      substituteInPlace "$out/${pkgs.python312.sitePackages}/nixl-1.5.2.dist-info/METADATA" \
+        --replace-fail $'Requires-Dist: nixl-cu12==1.5.2\n' "" \
+        --replace-fail $'Requires-Dist: nixl-cu12==1.5.2; extra == "cu12"\n' "" \
         --replace-fail $'Provides-Extra: cu12\n' ""
       # The Python Z3 bindings use libz3, not the standalone solver executable.
       rm "$out/bin/z3"
@@ -343,6 +387,7 @@ rec {
       "$out/bin/python3" -c 'import vllm; assert vllm.__version__ == "${version}"; import importlib.metadata as m; assert any(e.name == "privatemode_stat_logger" for e in m.entry_points(group="vllm.stat_logger_plugins")); assert any(e.name == "privatemode_media_connector" for e in m.entry_points(group="vllm.general_plugins")); print("vLLM version and baked plugin metadata passed")'
       # Loads the patched libwasmtime and the .cwasm as the image will.
       "$out/bin/python3" -c 'from privatemode_audio_decoder import Decoder; Decoder(aot="require"); print("Audio decoder AOT module loaded")'
+      "$out/bin/python3" -c 'from privatemode_image_decoder import Decoder; Decoder(aot="require"); print("Image decoder AOT module loaded")'
       runHook postInstallCheck
     '';
   });
@@ -401,10 +446,10 @@ rec {
         --python ${runtimePython}/bin/python3 --prefix "$out" wheels/*.whl
       # This image targets H100/B200/B300 only. The upstream shim also requires
       # providers for GPUs we do not ship; reflect our deliberate subset.
-      substituteInPlace "$out/${pkgs.python312.sitePackages}/flashinfer_jit_cache-0.7.0.post1+cu130.dist-info/METADATA" \
-        --replace-fail $'Requires-Dist: flashinfer-jit-cache-sm80==0.7.0.post1+cu130\n' "" \
-        --replace-fail $'Requires-Dist: flashinfer-jit-cache-sm89==0.7.0.post1+cu130\n' "" \
-        --replace-fail $'Requires-Dist: flashinfer-jit-cache-sm120f==0.7.0.post1+cu130\n' ""
+      substituteInPlace "$out/${pkgs.python312.sitePackages}/flashinfer_jit_cache-0.7.3+cu130.dist-info/METADATA" \
+        --replace-fail $'Requires-Dist: flashinfer-jit-cache-sm80==0.7.3+cu130\n' "" \
+        --replace-fail $'Requires-Dist: flashinfer-jit-cache-sm89==0.7.3+cu130\n' "" \
+        --replace-fail $'Requires-Dist: flashinfer-jit-cache-sm120f==0.7.3+cu130\n' ""
     '';
     preFixup = ''
       addAutoPatchelfSearchPath ${runtimeEnvironment}/${pkgs.python312.sitePackages}/torch/lib
@@ -468,6 +513,7 @@ rec {
         "VLLM_NO_USAGE_STATS=1"
         "VLLM_MEDIA_CONNECTOR=locked"
         "VLLM_AUDIO_DECODER_AOT=require"
+        "VLLM_IMAGE_DECODER_AOT=require"
         "HF_HUB_OFFLINE=1"
         "PYTHONDONTWRITEBYTECODE=1"
         "SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt"

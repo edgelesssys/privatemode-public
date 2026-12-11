@@ -70,6 +70,9 @@ def parse_allowed_audio_codecs(value: str | None) -> tuple[str, ...]:
     )
 
 
+# No fork hook as for the image decoder: STT serving creates this in the API
+# server after the engine core processes are started, and API server processes
+# are spawned, so no forked child inherits it.
 _decoder: "pad.Decoder | None" = None
 _decoder_lock = threading.Lock()
 
@@ -107,13 +110,14 @@ def audio_decoder() -> "pad.Decoder":
 def load_audio_lockdown(
     data: bytes,
     *,
-    sr: int,
+    sr: int | None,
     max_duration_s: float | None = None,
     max_decode_bytes: int | None = None,
 ) -> tuple[npt.NDArray[np.float32], int]:
     """Decode an uploaded audio file to mono float32 at `sr`.
 
-    Only allowed container formats and codecs are used.
+    Only allowed container formats and codecs are used. `sr=None` keeps the
+    stream's native rate.
 
     Raises:
         ValueError: If the input is invalid or not allowed, or exceeds

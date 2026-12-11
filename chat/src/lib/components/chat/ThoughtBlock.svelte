@@ -87,6 +87,8 @@
     font-size: 0.9rem;
     line-height: 1.45;
     color: var(--color-text-secondary);
+    /* Keeps positioned elements in rendered markdown inside the thought block. */
+    contain: paint;
   }
 
   @keyframes thinking-shine {
@@ -107,6 +109,15 @@
 
   .thinking-content :global(p:last-child) {
     margin-bottom: 0;
+  }
+
+  .thinking-content :global(img) {
+    max-width: 100%;
+    height: auto;
+  }
+
+  .thinking-content :global(.table-wrapper) {
+    overflow-x: auto;
   }
 
   .thinking-content :global(pre) {

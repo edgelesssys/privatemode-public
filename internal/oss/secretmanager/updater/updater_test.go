@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/x509"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/avast/retry-go/v5"
@@ -60,19 +61,71 @@ func TestUpdateSecret(t *testing.T) {
 	}
 }
 
-type stubCAGetter struct {
-	err error
+func TestUpdateSecretDeadline(t *testing.T) {
+	for name, tc := range map[string]struct {
+		caDelay       time.Duration
+		secretDelay   time.Duration
+		caErr         error
+		callerTimeout time.Duration
+		wantDuration  time.Duration
+	}{
+		"stalled attestation": {caDelay: 2 * time.Minute, wantDuration: time.Minute},
+		"stalled exchange":    {secretDelay: 2 * time.Minute, wantDuration: time.Minute},
+		"shared deadline":     {caDelay: 40 * time.Second, secretDelay: 40 * time.Second, wantDuration: time.Minute},
+		"includes retries":    {caDelay: 25 * time.Second, caErr: assert.AnError, wantDuration: time.Minute},
+		"earlier caller deadline": {
+			caDelay: 2 * time.Minute, callerTimeout: 5 * time.Second, wantDuration: 5 * time.Second,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx := t.Context()
+				if tc.callerTimeout != 0 {
+					var cancel context.CancelFunc
+					ctx, cancel = context.WithTimeout(ctx, tc.callerTimeout)
+					defer cancel()
+				}
+				sut := New(&stubSecretClient{delay: tc.secretDelay}, &stubCAGetter{delay: tc.caDelay, err: tc.caErr}, logging.NewLogger(logging.DefaultFlagValue))
+				start := time.Now()
+				id, data, err := sut.UpdateSecret(ctx, auth.APIKey("test"))
+				assert.ErrorIs(t, err, context.DeadlineExceeded)
+				assert.Empty(t, id)
+				assert.Nil(t, data)
+				assert.Equal(t, tc.wantDuration, time.Since(start))
+			})
+		})
+	}
 }
 
-func (c *stubCAGetter) GetMeshCA(context.Context, auth.Credential) (*x509.Certificate, error) {
+type stubCAGetter struct {
+	err   error
+	delay time.Duration
+}
+
+func (c *stubCAGetter) GetMeshCA(ctx context.Context, _ auth.Credential) (*x509.Certificate, error) {
+	if c.delay > 0 {
+		select {
+		case <-time.After(c.delay):
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
 	return &x509.Certificate{}, c.err
 }
 
 type stubSecretClient struct {
 	errWithoutCA error
+	delay        time.Duration
 }
 
-func (s *stubSecretClient) ExchangeSecret(_ context.Context, meshCA *x509.Certificate, _ auth.Credential) (string, []byte, error) {
+func (s *stubSecretClient) ExchangeSecret(ctx context.Context, meshCA *x509.Certificate, _ auth.Credential) (string, []byte, error) {
+	if s.delay > 0 {
+		select {
+		case <-time.After(s.delay):
+		case <-ctx.Done():
+			return "", nil, ctx.Err()
+		}
+	}
 	if meshCA == nil {
 		return "", nil, s.errWithoutCA
 	}

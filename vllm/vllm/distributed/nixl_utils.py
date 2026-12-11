@@ -5,6 +5,7 @@
 # Modifications by Edgeless Systems GmbH are proprietary.
 # See LICENSE and vllm/LICENSE.upstream
 
+import functools
 import importlib
 import os
 import sys
@@ -97,6 +98,24 @@ def is_nixl_available() -> bool:
     return pkg in sys.modules or importlib.util.find_spec(pkg) is not None
 
 
+@functools.cache
+def check_nixl_version(min_version: str) -> None:
+    """Raise if the installed NIXL package is older than ``min_version``."""
+    from importlib.metadata import packages_distributions, version
+
+    from packaging.version import Version
+
+    pkg = _get_nixl_package_name()
+    for dist in packages_distributions().get(pkg, ()):
+        installed = version(dist)
+        if Version(installed) < Version(min_version):
+            raise RuntimeError(
+                f"NIXL >= {min_version} is required, but {dist}=={installed} "
+                "is installed"
+            )
+        return
+
+
 def alias_nixl_for_ray() -> None:
     """Let Ray's ``nixl._api`` import resolve to the ROCm implementation."""
     if not current_platform.is_rocm() or "nixl._api" in sys.modules:
@@ -119,5 +138,6 @@ __all__ = [
     "nixl_thread_sync_t",
     "nixlXferTelemetry",
     "is_nixl_available",
+    "check_nixl_version",
     "alias_nixl_for_ray",
 ]

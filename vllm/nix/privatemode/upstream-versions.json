@@ -1,0 +1,110 @@
+{
+  "BUILD_BASE_IMAGE": {
+    "value": "pytorch/manylinux2_28-builder:cuda13.0-78e737ad29420ffc4800e677c51e2a852caf8359",
+    "reason": "Not used: the Nix build uses nixpkgs' toolchain and the CUDA wheels in wheels.json."
+  },
+  "DEEPEP_COMMIT_HASH": {
+    "value": "a56d6156febcd9976e55adc85b5155bfac9f28f8",
+    "reason": "DeepEP is not built. Expert parallelism uses vLLM's default all-to-all backend, allgather_reducescatter, which runs on NCCL."
+  },
+  "EFA_INSTALLER_SHA256": {
+    "value": "83993044fa4df3dc2f8b5c2f7051d61b9689441be023a2c92ea51d3f53f2465c",
+    "reason": "AWS Elastic Fabric Adapter for multi-node networking. Not shipped."
+  },
+  "EFA_INSTALLER_VERSION": {
+    "value": "1.51.0",
+    "reason": "AWS Elastic Fabric Adapter for multi-node networking. Not shipped."
+  },
+  "FINAL_BASE_IMAGE": {
+    "value": "nvidia/cuda:13.0.3-base-ubuntu24.04",
+    "reason": "Not used: the CUDA libraries come from the Torch wheels (CUDA_VERSION checks their release), the rest from nixpkgs."
+  },
+  "GDRCOPY_CUDA_VERSION": {
+    "value": "12.8",
+    "reason": "GDRCopy for GPU-direct RDMA transfers. Not shipped."
+  },
+  "GDRCOPY_OS_VERSION": {
+    "value": "Ubuntu24_04",
+    "reason": "GDRCopy for GPU-direct RDMA transfers. Not shipped."
+  },
+  "GET_PIP_URL": {
+    "value": "https://bootstrap.pypa.io/get-pip.py",
+    "reason": "Installs pip into upstream's image. The Nix image's Python comes from nixpkgs."
+  },
+  "GGUF_VERSION": {
+    "value": ">=0.19.0",
+    "reason": "Optional server extra for GGUF checkpoints. Not shipped."
+  },
+  "GIT_REPO_CHECK": {
+    "value": "0",
+    "reason": "A build setting of upstream's image. The Nix build doesn't use it."
+  },
+  "INSTALL_KV_CONNECTORS": {
+    "value": "false",
+    "reason": "Upstream's default image installs no KV connectors. update-runtime-lock.py adds NIXL itself."
+  },
+  "INSTALL_RUBIN_PRERELEASE": {
+    "value": "false",
+    "reason": "Prerelease packages for Rubin GPUs, off by default. The Nix image targets H100, B200 and B300."
+  },
+  "MAX_JOBS": {
+    "value": "2",
+    "reason": "A build setting of upstream's image. The Nix build doesn't use it."
+  },
+  "NVCC_THREADS": {
+    "value": "8",
+    "reason": "A build setting of upstream's image. The Nix build doesn't use it."
+  },
+  "PIP_KEYRING_PROVIDER": {
+    "value": "disabled",
+    "reason": "A build setting of upstream's image. The Nix build doesn't use it."
+  },
+  "PYTORCH_CUDA_INDEX_BASE_URL": {
+    "value": "https://download.pytorch.org/whl",
+    "reason": "Where upstream gets Torch. The build lock pins Torch's wheels by URL and hash."
+  },
+  "RUNAI_MODEL_STREAMER_VERSION": {
+    "value": ">=0.17.1",
+    "reason": "Optional server extra for streaming weights from object storage. Not shipped."
+  },
+  "RUN_WHEEL_CHECK": {
+    "value": "true",
+    "reason": "A build setting of upstream's image. The Nix build doesn't use it."
+  },
+  "SCCACHE_BUCKET_NAME": {
+    "value": "vllm-build-sccache",
+    "reason": "A build setting of upstream's image. The Nix build doesn't use it."
+  },
+  "SCCACHE_REGION_NAME": {
+    "value": "us-west-2",
+    "reason": "A build setting of upstream's image. The Nix build doesn't use it."
+  },
+  "SCCACHE_S3_NO_CREDENTIALS": {
+    "value": "0",
+    "reason": "A build setting of upstream's image. The Nix build doesn't use it."
+  },
+  "TIMM_VERSION": {
+    "value": ">=1.0.17",
+    "reason": "Optional server extra for timm vision encoders. Not shipped."
+  },
+  "TORCH_CUDA_ARCH_LIST": {
+    "value": "7.5 8.0 8.6 8.9 9.0 10.0 11.0 12.0",
+    "reason": "The Nix build compiles for 9.0, 10.0 and 10.3 only (H100, B200, B300), set in package.nix."
+  },
+  "UBUNTU_VERSION": {
+    "value": "24.04",
+    "reason": "The Nix image has no Ubuntu base. Its system libraries come from nixpkgs."
+  },
+  "UV_KEYRING_PROVIDER": {
+    "value": "disabled",
+    "reason": "A build setting of upstream's image. The Nix build doesn't use it."
+  },
+  "VLLM_MAX_SIZE_MB": {
+    "value": "500",
+    "reason": "A build setting of upstream's image. The Nix build doesn't use it."
+  },
+  "vllm_target_device": {
+    "value": "cuda",
+    "reason": "The Nix image is the CUDA build too."
+  }
+}

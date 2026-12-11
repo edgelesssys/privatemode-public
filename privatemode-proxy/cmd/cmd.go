@@ -89,7 +89,7 @@ func New() *cobra.Command {
 		"The API key for attestation. Accepts either a direct literal or a file path prefixed with '@'.")
 	must(cmd.MarkFlagRequired("api-key"))
 	cmd.Flags().BoolVar(&deferAttestation, "defer-attestation", false,
-		"Defer attestation until the first API request.")
+		"Defer attestation until the first request that requires encryption.")
 	must(cmd.Flags().MarkHidden("defer-attestation"))
 	cmd.Flags().StringVar(&apiKeyFallback, "api-key-fallback", string(server.APIKeyFallbackNever),
 		"When to use the configured API key for forwarded requests: never, always, or if-placeholder (only when the API key in the request is 'placeholder').")

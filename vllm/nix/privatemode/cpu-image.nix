@@ -12,8 +12,8 @@ let
   # version metadata with the fork's Python sources.
   base = pkgs.dockerTools.pullImage {
     imageName = "vllm/vllm-openai-cpu";
-    imageDigest = "sha256:ffaba3989b9b96d95a576143c872a4110ce9800f5199b6a36eb27bdff1cbbe05";
-    sha256 = "sha256-2McFU4aO9D78Fq5Fg6wv0+HH3ZEOGV9maxs6+aJ8e5I=";
+    imageDigest = "sha256:1640fdc27ae499572f611ffd4dc55e0b07ce97608f33566d5834c98671b115d4";
+    sha256 = "sha256-n87oCXuKDqHtJPF5uk/ISkxyM0wcwNBg82x4kWHi0XE=";
     finalImageTag = "v${version}";
     os = "linux";
     arch = "amd64";

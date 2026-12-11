@@ -7,7 +7,6 @@
 
 import time
 from collections.abc import Callable, Mapping
-from functools import partial
 from typing import TYPE_CHECKING, Any, Literal
 
 import vllm.envs as envs
@@ -43,6 +42,13 @@ if TYPE_CHECKING:
     from vllm.v1.watermarking.delay import WatermarkDelay
 
 logger = init_logger(__name__)
+
+# Per-request caps of the model runner's logits state (MAX_NUM_* in
+# vllm/v1/worker/gpu/sample/logit_bias.py and its CPU twin). Above them the
+# worker raises inside the engine loop and the engine dies for every request.
+MAX_NUM_ALLOWED_TOKEN_IDS = 1024
+MAX_NUM_LOGIT_BIAS_TOKENS = 1024
+MAX_NUM_STOP_TOKEN_IDS = 128
 
 
 class InputProcessor:
@@ -102,23 +108,16 @@ class InputProcessor:
         self,
     ) -> Callable[[SamplingParams], None]:
         """Load the custom logits processor classes and return the per-request
-        params validator for the active model runner."""
+        params validator."""
         custom_logitsprocs = self.model_config.logits_processors
-        if self.vllm_config.use_v2_model_runner:
-            if self.model_config.runner_type == "pooling" and not custom_logitsprocs:
-                return lambda _: None
+        if self.model_config.runner_type == "pooling" and not custom_logitsprocs:
+            return lambda _: None
 
-            from vllm.v1.worker.gpu.sample.logits_processor import (
-                build_custom_logits_processors_params_validator,
-            )
-
-            return build_custom_logits_processors_params_validator(custom_logitsprocs)
-
-        from vllm.v1.sample.logits_processor import (
-            validate_logits_processors_parameters,
+        from vllm.v1.worker.gpu.sample.logits_processor import (
+            build_custom_logits_processors_params_validator,
         )
 
-        return partial(validate_logits_processors_parameters, custom_logitsprocs)
+        return build_custom_logits_processors_params_validator(custom_logitsprocs)
 
     def _init_watermark_delay(self) -> "WatermarkDelay | None":
         config = self.vllm_config.watermark_config
@@ -187,19 +186,15 @@ class InputProcessor:
                 self.structured_outputs_config,
                 self.tokenizer,
             )
-            if params.prompt_logprob_token_ids is not None:
-                if not self.vllm_config.use_v2_model_runner:
-                    raise VLLMValidationError(
-                        "prompt_logprob_token_ids requires the V2 model runner "
-                        "(VLLM_USE_V2_MODEL_RUNNER=1).",
-                        parameter="prompt_logprob_token_ids",
-                    )
-                if self.vllm_config.cache_config.kv_sharing_fast_prefill:
-                    raise VLLMValidationError(
-                        "prompt_logprob_token_ids is incorrect with "
-                        "--kv-sharing-fast-prefill; disable it for scoring.",
-                        parameter="prompt_logprob_token_ids",
-                    )
+            if (
+                params.prompt_logprob_token_ids is not None
+                and self.vllm_config.cache_config.kv_sharing_fast_prefill
+            ):
+                raise VLLMValidationError(
+                    "prompt_logprob_token_ids is incorrect with "
+                    "--kv-sharing-fast-prefill; disable it for scoring.",
+                    parameter="prompt_logprob_token_ids",
+                )
 
             self.validate_logits_processors_params(params)
 
@@ -301,6 +296,47 @@ class InputProcessor:
         sampling_params.stop = []
         sampling_params.stop_token_ids = []
         sampling_params._all_stop_token_ids = set()
+
+    @staticmethod
+    def _validate_logits_state_limits(params: SamplingParams) -> None:
+        """Reject what the model runner's logits state cannot hold."""
+        if params.allowed_token_ids and (
+            len(params.allowed_token_ids) > MAX_NUM_ALLOWED_TOKEN_IDS
+        ):
+            raise VLLMValidationError(
+                f"allowed_token_ids may hold at most {MAX_NUM_ALLOWED_TOKEN_IDS} "
+                f"tokens, got {len(params.allowed_token_ids)}.",
+                parameter="allowed_token_ids",
+                value=len(params.allowed_token_ids),
+            )
+        if params.logit_bias and len(params.logit_bias) > MAX_NUM_LOGIT_BIAS_TOKENS:
+            raise VLLMValidationError(
+                f"logit_bias may hold at most {MAX_NUM_LOGIT_BIAS_TOKENS} "
+                f"tokens, got {len(params.logit_bias)}.",
+                parameter="logit_bias",
+                value=len(params.logit_bias),
+            )
+        # The runner stages stop tokens, the model's EOS included, only while
+        # min_tokens holds them back.
+        num_stop = len(params.all_stop_token_ids)
+        if params.min_tokens > 0 and num_stop > MAX_NUM_STOP_TOKEN_IDS:
+            raise VLLMValidationError(
+                f"With min_tokens, stop_token_ids and the model's EOS tokens may "
+                f"hold at most {MAX_NUM_STOP_TOKEN_IDS} tokens, got {num_stop}.",
+                parameter="stop_token_ids",
+                value=num_stop,
+            )
+        # update_from_tokenizer checks only the number of bad words.
+        bad_words_token_ids = params.bad_words_token_ids or ()
+        num_bad_word_tokens = sum(map(len, bad_words_token_ids))
+        if num_bad_word_tokens > envs.VLLM_MAX_BAD_WORDS_TOTAL_TOKENS:
+            raise VLLMValidationError(
+                f"bad_words may tokenize to at most "
+                f"{envs.VLLM_MAX_BAD_WORDS_TOTAL_TOKENS} tokens in total, got "
+                f"{num_bad_word_tokens}.",
+                parameter="bad_words",
+                value=num_bad_word_tokens,
+            )
 
     def _validate_lora(self, lora_request: LoRARequest | None) -> None:
         if lora_request is None:
@@ -488,9 +524,16 @@ class InputProcessor:
                     parameter="routed_experts_prompt_start",
                     value=sampling_params.routed_experts_prompt_start,
                 )
+            start = sampling_params.prompt_logprob_start or 0
+            if start and start >= prompt_len - 1:
+                raise VLLMValidationError(
+                    f"prompt_logprob_start must be less than prompt_len - 1 "
+                    f"({prompt_len - 1}) so at least one prompt row is scored.",
+                    parameter="prompt_logprob_start",
+                    value=start,
+                )
             rows = sampling_params.prompt_logprob_token_ids
             if rows is not None:
-                start = sampling_params.prompt_logprob_start or 0
                 num_rows = max(prompt_len - 1 - start, 0)
                 if len(rows) != num_rows:
                     raise VLLMValidationError(
@@ -521,6 +564,7 @@ class InputProcessor:
                 sampling_params.update_from_tokenizer(self.tokenizer)
             if sampling_params.trace_decode_token_ids:
                 self._normalize_trace_replay_params(sampling_params, prompt_len)
+            self._validate_logits_state_limits(sampling_params)
         else:
             pooling_params = params.clone()
 

@@ -1,9 +1,14 @@
-# SPDX-License-Identifier: Apache-2.0
-# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
+# Copyright Edgeless Systems GmbH.
+# Copyright contributors to the vLLM project.
+#
+# Based on Apache-2.0 licensed code from vLLM.
+# Modifications by Edgeless Systems GmbH are proprietary.
+# See LICENSE and vllm/LICENSE.upstream
 
 import numpy as np
 import torch
 
+from vllm.platforms import current_platform
 from vllm.sampling_params import MAX_LOGPROB_TOKEN_IDS, SamplingParams
 from vllm.triton_utils import tl, triton
 from vllm.v1.outputs import LogprobsTensors
@@ -177,7 +182,9 @@ def compute_topk_scores(
         logits.stride(0),
         sampled_token_ids,
         vocab_size,
-        BLOCK_SIZE=8192,  # type: ignore
+        # A masked 8192-wide tile takes Triton's CPU backend tens of minutes
+        # to compile.
+        BLOCK_SIZE=64 if current_platform.is_cpu() else 8192,  # type: ignore
     )
     is_tensor = isinstance(cu_num_logits, torch.Tensor)
     return LogprobsTensors(

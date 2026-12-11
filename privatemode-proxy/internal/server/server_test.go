@@ -8,7 +8,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -21,7 +20,6 @@ import (
 	"time"
 
 	"github.com/edgelesssys/continuum/internal/oss/anthropic"
-	"github.com/edgelesssys/continuum/internal/oss/auth"
 	"github.com/edgelesssys/continuum/internal/oss/constants"
 	"github.com/edgelesssys/continuum/internal/oss/encbody"
 	"github.com/edgelesssys/continuum/internal/oss/forwarder"
@@ -55,58 +53,6 @@ func TestReadinessBypassesBodyLimit(t *testing.T) {
 		} else {
 			assert.Equal(t, http.StatusRequestEntityTooLarge, resp.Code)
 		}
-	}
-}
-
-func TestDeferredAttestation(t *testing.T) {
-	key := "attestation-key"
-	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer request-key" {
-			w.WriteHeader(http.StatusUnauthorized)
-			return
-		}
-		_, _ = w.Write([]byte(`{"data":[]}`))
-	}))
-	t.Cleanup(backend.Close)
-
-	for name, tc := range map[string]struct {
-		updateErr  error
-		wantStatus int
-	}{
-		"success":                {wantStatus: http.StatusOK},
-		"initialization failure": {updateErr: errors.New("secret exchange failed"), wantStatus: http.StatusInternalServerError},
-	} {
-		t.Run(name, func(t *testing.T) {
-			manager := secretmanager.New(func(_ context.Context, cred auth.Credential) (string, []byte, error) {
-				if cred != auth.APIKey(key) {
-					return "", nil, errors.New("attestation must use the configured key")
-				}
-				return "secret-id", []byte("secret"), tc.updateErr
-			})
-			s := New(backend.Client(), manager, Opts{
-				APIKey:         key,
-				APIEndpoint:    backend.Listener.Addr().String(),
-				ProtocolScheme: forwarder.SchemeHTTP,
-			}, slog.Default())
-
-			readyReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/readyz", nil)
-			readyResp := httptest.NewRecorder()
-			s.GetHandler().ServeHTTP(readyResp, readyReq)
-			require.Equal(t, http.StatusNoContent, readyResp.Code)
-			_, err := manager.LatestSecret(t.Context())
-			require.ErrorContains(t, err, "don't have a credential yet")
-
-			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, constants.OpenAIModelsEndpoint, nil)
-			req.Header.Set("Authorization", "Bearer request-key")
-			resp := httptest.NewRecorder()
-			s.GetHandler().ServeHTTP(resp, req)
-			require.Equal(t, tc.wantStatus, resp.Code, resp.Body.String())
-			if tc.updateErr != nil {
-				assert.Contains(t, resp.Body.String(), "trying API key: "+tc.updateErr.Error())
-			} else {
-				assert.JSONEq(t, `{"data":[]}`, resp.Body.String())
-			}
-		})
 	}
 }
 
@@ -1140,10 +1086,6 @@ func (s *stubSecretManager) LatestSecret(_ context.Context) (secretmanager.Secre
 
 func (s *stubSecretManager) ForceUpdate(_ context.Context) error {
 	s.nextSecret = (s.nextSecret + 1) % len(s.secrets) // Reset to the next secret
-	return nil
-}
-
-func (s *stubSecretManager) OfferCredential(context.Context, auth.Credential) error {
 	return nil
 }
 

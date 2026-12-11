@@ -41,15 +41,37 @@ export function renderMarkdown(content: string): string {
   }
 
   const rawHtml = marked.parse(content, { async: false }) as string;
-  const cleanHtml = DOMPurify.sanitize(rawHtml, {
+  const cleanBody = DOMPurify.sanitize(rawHtml, {
+    RETURN_DOM: true,
     ADD_ATTR: ['data-code'],
+    // Model output must not restyle the page or open popovers or modal
+    // dialogs over the app UI.
+    FORBID_TAGS: ['style'],
+    FORBID_ATTR: [
+      'style',
+      'popover',
+      'popovertarget',
+      'popovertargetaction',
+      'command',
+      'commandfor',
+    ],
   });
 
-  if (rawHtml !== cleanHtml) {
+  if (rawHtml !== cleanBody.innerHTML) {
     console.warn(
       'Markdown content was sanitized to remove potentially unsafe HTML.',
     );
   }
+
+  // Message containers clip their overflow, so wide tables scroll in a
+  // wrapper. Wrapping after sanitization also covers tables in raw HTML.
+  for (const table of cleanBody.querySelectorAll('table')) {
+    const wrapper = document.createElement('div');
+    wrapper.className = 'table-wrapper';
+    table.replaceWith(wrapper);
+    wrapper.append(table);
+  }
+  const cleanHtml = cleanBody.innerHTML;
 
   if (markdownCache.size >= MAX_CACHE_SIZE) {
     const firstKey = markdownCache.keys().next().value;

@@ -54,6 +54,11 @@ func New(ssClient ssClient, caGetter CAGetter, log *slog.Logger) *Updater {
 
 // UpdateSecret implements how to update prompt secrets when the underlying Privatemode deployment is updated.
 func (s *Updater) UpdateSecret(ctx context.Context, cred auth.Credential) (id string, data []byte, retErr error) {
+	// Bound the whole refresh, including attestation, key exchange, and retries.
+	// A stalled upstream must not prevent subsequent refresh attempts indefinitely.
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+
 	// retry.Context aborts the inter-attempt backoff on cancellation (e.g. shutdown); it's per-call so it's added here.
 	opts := append([]retry.Option{retry.Context(ctx)}, s.retryOpts...)
 	if err := retry.New(opts...).Do(func() error {

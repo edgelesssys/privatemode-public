@@ -14,10 +14,7 @@ data:
       "erofs_version": "1.9",
       "veritysetup_version": "2.8.4",
       "file_hash_sha256": "d4ad28fca8e652d3af378fb7caa3fa87dd63b753951bca67a45db9b1000f8b0c",
-      "file_size_bytes": 2687344640,
-      "node_selectors": [
-        "nvidia.com/gpu.present=true"
-      ]
+      "file_size_bytes": 2687344640
     }
   mistralai-voxtral-mini-3b-2507: |-
     {
@@ -29,10 +26,7 @@ data:
       "erofs_version": "1.9",
       "veritysetup_version": "2.8.4",
       "file_hash_sha256": "f6a655ccbcb231e789dfe33f84cbee813c35067000e47ce02d1ec04819da5751",
-      "file_size_bytes": 9437544448,
-      "node_selectors": [
-        "nvidia.com/gpu.present=true"
-      ]
+      "file_size_bytes": 9437544448
     }
   openai-gpt-oss-120b: |-
     {
@@ -44,10 +38,7 @@ data:
       "erofs_version": "1.9",
       "veritysetup_version": "2.8.4",
       "file_hash_sha256": "74cb2e9482e611d895c24b2b5e9187f3aa8002df8b2c7fda7ebacb924dc748e8",
-      "file_size_bytes": 65790877696,
-      "node_selectors": [
-        "nvidia.com/gpu.present=true"
-      ]
+      "file_size_bytes": 65790877696
     }
   openai-whisper-large-v3: |-
     {
@@ -59,10 +50,7 @@ data:
       "erofs_version": "1.9",
       "veritysetup_version": "2.8.4",
       "file_hash_sha256": "ac1b25abaa8c4dbdb5ba1065bbcbff1eedba9a24632277f1215a87d9467a35d3",
-      "file_size_bytes": 9338761216,
-      "node_selectors": [
-        "nvidia.com/gpu.present=true"
-      ]
+      "file_size_bytes": 9338761216
     }
   deepseek-ai-deepseek-ocr-2: |-
     {
@@ -74,10 +62,7 @@ data:
       "erofs_version": "1.9.2",
       "veritysetup_version": "2.8.6",
       "file_hash_sha256": "290626832a457426b221b4405d14c8a729ea339abed85b700df21266e524446c",
-      "file_size_bytes": 6842781696,
-      "node_selectors": [
-        "nvidia.com/gpu.present=true"
-      ]
+      "file_size_bytes": 6842781696
     }
   libertaidai-glm-5-3-nvfp4: |-
     {
@@ -88,11 +73,7 @@ data:
       "hash_offset": "464864735232",
       "erofs_version": "1.9.4",
       "veritysetup_version": "2.8.6",
-      "file_size_bytes": 468525105152,
-      "node_selectors": [
-        "privatemode.edgeless.systems/gpu-type=b300",
-        "privatemode.edgeless.systems/gpu-type=b200"
-      ]
+      "file_size_bytes": 468525105152
     }
   qwen-qwen3-0-6b: |-
     {
@@ -103,10 +84,7 @@ data:
       "hash_offset": "1519214592",
       "erofs_version": "1.9.4",
       "veritysetup_version": "2.8.7",
-      "file_size_bytes": 1531187200,
-      "node_selectors": [
-        "nvidia.com/gpu.present=true"
-      ]
+      "file_size_bytes": 1531187200
     }
   paddlepaddle-paddleocr-vl-1-6: |-
     {
@@ -117,10 +95,7 @@ data:
       "hash_offset": "1930469376",
       "erofs_version": "1.9.4",
       "veritysetup_version": "2.8.7",
-      "file_size_bytes": 1945681920,
-      "node_selectors": [
-        "nvidia.com/gpu.present=true"
-      ]
+      "file_size_bytes": 1945681920
     }
   nvidia-glm-5-3-flash-nvfp4: |-
     {
@@ -131,11 +106,7 @@ data:
       "hash_offset": "204476293120",
       "erofs_version": "1.9.4",
       "veritysetup_version": "2.8.7",
-      "file_size_bytes": 206086352896,
-      "node_selectors": [
-        "privatemode.edgeless.systems/gpu-type=b300",
-        "privatemode.edgeless.systems/gpu-type=b200"
-      ]
+      "file_size_bytes": 206086352896
     }
   nvidia-glm-5-3-nvfp4: |-
     {
@@ -146,9 +117,27 @@ data:
       "hash_offset": "464185135104",
       "erofs_version": "1.9.4",
       "veritysetup_version": "2.8.8",
-      "file_size_bytes": 467840147456,
-      "node_selectors": [
-        "privatemode.edgeless.systems/gpu-type=b300",
-        "privatemode.edgeless.systems/gpu-type=b200"
-      ]
+      "file_size_bytes": 467840147456
+    }
+  nvidia-deepseek-v4-1-flash-1017-nvfp4: |-
+    {
+      "model_source": "https://huggingface.co/nvidia/DeepSeek-V4.1-Flash-1017-NVFP4",
+      "commit_hash": "3ae9c0d3fbbea5370bd06e679d22044db15883f1",
+      "excluded_files": "",
+      "root_hash": "a0a3e00ba03cbc0026746b0e4bd1c3911787f97c4316f52cb4f76bbfa5a134ae",
+      "hash_offset": "429009027072",
+      "erofs_version": "1.9.4",
+      "veritysetup_version": "2.8.8",
+      "file_size_bytes": 432387059712
+    }
+  nvidia-glm-5-3-flash-nvfp4-1d00738: |-
+    {
+      "model_source": "https://huggingface.co/nvidia/GLM-5.3-Flash-NVFP4",
+      "commit_hash": "1d00738646cbb0c6d0a9eb403dac5f366f1473a7",
+      "excluded_files": "",
+      "root_hash": "4ebdbddf2add336ea6d5dd601c155755f49264585a67736b4feebb8f797a9c49",
+      "hash_offset": "204476293120",
+      "erofs_version": "1.9.4",
+      "veritysetup_version": "2.8.8",
+      "file_size_bytes": 206086352896
     }

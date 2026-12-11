@@ -1,10 +1,5 @@
-# Copyright Edgeless Systems GmbH.
-# Copyright contributors to the vLLM project.
-#
-# Based on Apache-2.0 licensed code from vLLM.
-# Modifications by Edgeless Systems GmbH are proprietary.
-# See LICENSE and vllm/LICENSE.upstream
-
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 from dataclasses import dataclass
 from typing import Any
 

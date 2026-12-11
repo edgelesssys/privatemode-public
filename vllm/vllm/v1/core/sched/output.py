@@ -10,9 +10,9 @@ from dataclasses import dataclass, field
 from functools import cached_property
 from typing import TYPE_CHECKING
 
-from vllm.config.ec_manager_config import EncoderCacheManagerMetadata
 from vllm.logging_utils.anonymize import anon_mm_hash, anonymization_scope
 from vllm.multimodal.utils import strip_covered_mm_data
+from vllm.utils.gc_utils import untrack_long_lists
 
 if TYPE_CHECKING:
     import numpy as np
@@ -25,7 +25,7 @@ if TYPE_CHECKING:
     from vllm.distributed.ec_transfer.ec_connector.base import ECConnectorMetadata
     from vllm.distributed.kv_transfer.kv_connector.v1.base import KVConnectorMetadata
     from vllm.lora.request import LoRARequest
-    from vllm.multimodal.inputs import MultiModalFeatureSpec
+    from vllm.multimodal.inputs import MultiModalFeatureSpec, MultiModalKwargsItem
     from vllm.pooling_params import PoolingParams
     from vllm.sampling_params import SamplingParams
     from vllm.v1.core.kv_cache_utils import KVCacheBlockCopy
@@ -56,11 +56,10 @@ class NewRequestData:
     block_ids: tuple[list[int], ...]
     num_computed_tokens: int
     lora_request: LoRARequest | None
+    # All the tokens to prefill: the prompt, plus any generated tokens on resume.
+    prefill_token_ids: list[int]
     prompt_embeds: "torch.Tensor | None" = None
     prompt_is_token_ids: list[bool] | None = None
-
-    # Only used for v2 model runner.
-    prefill_token_ids: list[int] | None = None
     # DeepSeek-V4.1 only: SWA bounded replay; see Request.replay_start.
     replay_start: int = 0
 
@@ -69,7 +68,7 @@ class NewRequestData:
         cls,
         request: Request,
         block_ids: tuple[list[int], ...],
-        prefill_token_ids: list[int] | None = None,
+        prefill_token_ids: list[int],
         uses_mrope: bool = False,
     ) -> "NewRequestData":
         return cls(
@@ -90,6 +89,11 @@ class NewRequestData:
             prefill_token_ids=prefill_token_ids,
             replay_start=request.replay_start,
         )
+
+    def __setstate__(self, state: dict) -> None:
+        self.__dict__.update(state)
+        # Workers receive these by pickle and keep them only for this step.
+        untrack_long_lists((self.prompt_is_token_ids, *self.block_ids))
 
     @property
     def prompt_len(self) -> int:
@@ -125,9 +129,6 @@ class NewRequestData:
         prompt_embeds_shape = (
             self.prompt_embeds.shape if self.prompt_embeds is not None else None
         )
-        prefill_token_ids_len = (
-            len(self.prefill_token_ids) if self.prefill_token_ids is not None else None
-        )
         sampling_params = (
             self.sampling_params.anon_repr() if self.sampling_params else None
         )
@@ -136,7 +137,7 @@ class NewRequestData:
             f"NewRequestData("
             f"req_id={self.req_id},"
             f"prompt_token_ids_len={prompt_token_ids_len},"
-            f"prefill_token_ids_len={prefill_token_ids_len},"
+            f"prefill_token_ids_len={len(self.prefill_token_ids)},"
             f"mm_features=[{mm_features}],"
             f"sampling_params={sampling_params},"
             f"block_ids={self.block_ids},"
@@ -150,16 +151,10 @@ class NewRequestData:
 @dataclass
 class CachedRequestData:
     req_ids: list[str]
-    # For request ids not in resumed_req_ids, new_block_ids will be appended to
-    # the request's block IDs. For those in the set, new_block_ids will be used as the
-    # request's block IDs instead of appending to the existing block IDs.
-    resumed_req_ids: set[str]
     # NOTE(woosuk): new_token_ids is only used for pipeline parallelism.
     # When PP is not used, new_token_ids will be empty.
     new_token_ids: list[list[int]]
-    # MRV1-only: For requests not scheduled in the last step, propagate the token ids
-    # to the connector. Won't contain requests scheduled in the prior step.
-    all_token_ids: dict[str, list[int]]
+    # Blocks to append to the request's existing block IDs.
     new_block_ids: list[tuple[list[int], ...] | None]
     num_computed_tokens: list[int]
     num_output_tokens: list[int]
@@ -167,15 +162,10 @@ class CachedRequestData:
     # Version of dataclass repr with token IDs obfuscated.
     def anon_repr(self) -> str:
         new_token_ids_lens = [len(toks) for toks in self.new_token_ids]
-        all_token_ids_lens = {
-            req_id: len(toks) for req_id, toks in self.all_token_ids.items()
-        }
         return (
             f"CachedRequestData("
             f"req_ids={self.req_ids},"
-            f"resumed_req_ids={self.resumed_req_ids},"
             f"new_token_ids_lens={new_token_ids_lens},"
-            f"all_token_ids_lens={all_token_ids_lens},"
             f"new_block_ids={self.new_block_ids},"
             f"num_computed_tokens={self.num_computed_tokens},"
             f"num_output_tokens={self.num_output_tokens}"
@@ -207,9 +197,7 @@ class CachedRequestData:
     def make_empty(cls) -> "CachedRequestData":
         return cls(
             req_ids=[],
-            resumed_req_ids=set(),
             new_token_ids=[],
-            all_token_ids={},
             new_block_ids=[],
             num_computed_tokens=[],
             num_output_tokens=[],
@@ -275,6 +263,13 @@ class SchedulerOutput:
     # freed from the encoder cache.
     free_encoder_mm_hashes: list[str]
 
+    # Request-local CPU payload updates: None releases a consumed input; a
+    # payload restores it for re-encoding after KV-load rollback. GPU embeddings
+    # and the feature's identifier/placeholder metadata are unaffected.
+    encoder_input_updates: dict[str, dict[int, "MultiModalKwargsItem | None"]] = field(
+        default_factory=dict
+    )
+
     scheduled_encoder_input_stats: ScheduledEncoderInputStats | None = None
 
     # Request IDs that are preempted in this step.
@@ -304,8 +299,6 @@ class SchedulerOutput:
 
     # EC Cache Connector metadata
     ec_connector_metadata: ECConnectorMetadata | None = None
-    # EC Cache Manager metadata
-    ec_manager_metadata: EncoderCacheManagerMetadata | None = None
     # Block IDs freshly allocated from the pool during this scheduling step.
     # The worker zeros the corresponding GPU memory before the blocks are used,
     # preventing stale NaN/data from corrupting attention or SSM computation.
@@ -321,9 +314,10 @@ class SchedulerOutput:
     # Number of spec tokens to schedule for the next step.
     num_spec_tokens_to_schedule: int = 0
 
-    # Deprecated: cascade attention has been removed, so this is always empty.
-    # Kept for out-of-tree schedulers and workers.
-    num_common_prefix_blocks: list[int] = field(default_factory=list)
+    # Whether no scheduled request can use the drafts proposed after this step
+    # (non-final prefill chunks, or requests sure to reach max_tokens), so the
+    # drafter can skip proposing them.
+    skip_drafts: bool = False
 
     def anon_repr(self) -> str:
         """Version of repr with request content obfuscated.
@@ -335,6 +329,10 @@ class SchedulerOutput:
         with anonymization_scope():
             new_reqs = ", ".join(r.anon_repr() for r in self.scheduled_new_reqs)
             free_mm_hashes = [anon_mm_hash(h) for h in self.free_encoder_mm_hashes]
+        encoder_input_updates = {
+            req_id: {idx: _type_name(item) for idx, item in updates.items()}
+            for req_id, updates in self.encoder_input_updates.items()
+        }
         spec_decode_lens = {
             req_id: len(toks)
             for req_id, toks in self.scheduled_spec_decode_tokens.items()
@@ -349,6 +347,7 @@ class SchedulerOutput:
             f"scheduled_encoder_inputs={self.scheduled_encoder_inputs}, "
             f"finished_req_ids={self.finished_req_ids}, "
             f"free_encoder_mm_hashes={free_mm_hashes}, "
+            f"encoder_input_updates={encoder_input_updates}, "
             f"scheduled_encoder_input_stats={self.scheduled_encoder_input_stats}, "
             f"preempted_req_ids={self.preempted_req_ids}, "
             f"has_structured_output_requests={self.has_structured_output_requests}, "
@@ -360,13 +359,12 @@ class SchedulerOutput:
             f"aux_output_connector_metadata="
             f"{_type_name(self.aux_output_connector_metadata)}, "
             f"ec_connector_metadata={_type_name(self.ec_connector_metadata)}, "
-            f"ec_manager_metadata={_type_name(self.ec_manager_metadata)}, "
             f"new_block_ids_to_zero={self.new_block_ids_to_zero}, "
             f"kv_cache_block_copies={self.kv_cache_block_copies}, "
             f"kv_connector_block_state="
             f"{_type_name(self.kv_connector_block_state)}, "
             f"num_spec_tokens_to_schedule={self.num_spec_tokens_to_schedule}, "
-            f"num_common_prefix_blocks={self.num_common_prefix_blocks})"
+            f"skip_drafts={self.skip_drafts})"
         )
 
     @classmethod
@@ -389,8 +387,3 @@ class GrammarOutput:
     structured_output_request_ids: list[str]
     # Bitmask ordered as structured_output_request_ids.
     grammar_bitmask: "npt.NDArray[np.int32]"
-    # Per request, ordered as structured_output_request_ids: how many leading
-    # drafts the bitmask constrained. `grammar_bitmask` fills every row after
-    # the first -1 placeholder with the all-permissive `_full_mask`, so drafts
-    # from this index on must not be accepted. None invalidates every draft.
-    num_acceptable_drafts: list[int] | None = None

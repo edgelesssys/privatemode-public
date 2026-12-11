@@ -21,9 +21,8 @@
 
 """No-repeat n-gram logits processor for the DeepSeek-OCR model.
 
-Applies the ban rule of vLLM's ``NoRepeatNGramLogitsProcessor``
-(``vllm/model_executor/models/deepseek_ocr.py``) per request, on device over
-the whole batch (``vllm.v1.worker.gpu.sample.logits_processor`` interface).
+Applies the model's no-repeat n-gram ban rule per request, on device over the
+whole batch (``vllm.v1.worker.gpu.sample.logits_processor`` interface).
 
 This module is mounted standalone into the vLLM workspace and loaded via
 ``deepseek_logits_processor:NGramPerReqLogitsProcessor``, so it must only
@@ -97,10 +96,9 @@ class NGramPerReqLogitsProcessor(LogitsProcessor):
         """Ban, for the given rows, every token that would complete an n-gram
         already present in the request's last window_size output tokens.
 
-        Same rule as NoRepeatNGramLogitsProcessor.__call__: with L output
-        tokens, the n-grams starting at [max(0, L - window_size), L - ngram_size]
-        whose first ngram_size - 1 tokens equal the last ngram_size - 1 tokens
-        ban their final token.
+        With L output tokens, the n-grams starting at
+        [max(0, L - window_size), L - ngram_size] whose first ngram_size - 1
+        tokens equal the last ngram_size - 1 tokens ban their final token.
         """
         ngram_size, window_size = self.ngram_size, self.window_size
         # Last window_size committed tokens per row, right-aligned: column j

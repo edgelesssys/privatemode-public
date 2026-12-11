@@ -17,7 +17,8 @@ import (
 
 const (
 	secretLifetime      = time.Hour
-	secretRefreshBuffer = 15 * time.Minute
+	secretRefreshBuffer = 10 * time.Minute
+	secretRefreshAhead  = 5 * time.Minute
 )
 
 // SecretManager manages the lifetime of a secret and always returns an up-to-date secret.
@@ -25,10 +26,10 @@ type SecretManager struct {
 	secret         *Secret
 	updateSecretFn updateSecretFn
 	mut            sync.Mutex
+	updating       chan struct{} // closed when the in-flight update finishes
 	clock          clock.Clock
 	credential     auth.Credential
-	credChan       chan struct{} // signals [*SecretManager.Run] that a credential has been set
-	credChanClosed bool
+	secretReady    chan struct{} // closed after the first successful exchange
 }
 
 // Secret includes all the information needed to identify and use a secret.
@@ -48,28 +49,42 @@ func (s Secret) Map() map[string][]byte {
 type updateSecretFn func(ctx context.Context, cred auth.Credential) (string, []byte, error)
 
 // New creates a new SecretManager.
-func New(updateSecretFn updateSecretFn) *SecretManager {
+// To do eager attestation, call LatestSecret afterward and discard the secret.
+func New(updateSecretFn updateSecretFn, cred auth.Credential) *SecretManager {
 	return &SecretManager{
 		updateSecretFn: updateSecretFn,
 		clock:          clock.RealClock{},
-		credChan:       make(chan struct{}),
+		credential:     cred,
+		secretReady:    make(chan struct{}),
 	}
 }
 
 // LatestSecret returns the current secret. If the secret is older than the lifetime, a new secret is generated.
 func (sm *SecretManager) LatestSecret(ctx context.Context) (Secret, error) {
+	return sm.latestSecret(ctx, 0)
+}
+
+// latestSecret refreshes when the secret is within refreshAhead of expiration.
+func (sm *SecretManager) latestSecret(ctx context.Context, refreshAhead time.Duration) (Secret, error) {
 	sm.mut.Lock()
 	defer sm.mut.Unlock()
 
-	if sm.credential.IsZero() {
-		return Secret{}, errors.New("don't have a credential yet")
-	}
-
-	now := sm.clock.Now()
-	if sm.secret == nil || !now.Before(sm.secret.ExpirationDate) { // should trigger on expiration date and not after
-		if err := sm.updateSecret(ctx, now, sm.credential); err != nil {
+	for {
+		if sm.credential.IsZero() {
+			return Secret{}, errors.New("don't have a credential yet")
+		}
+		if sm.secret != nil && sm.clock.Now().Before(sm.secret.ExpirationDate.Add(-refreshAhead)) {
+			return *sm.secret, nil
+		}
+		if sm.updating == nil {
+			break
+		}
+		if err := sm.waitForUpdate(ctx); err != nil {
 			return Secret{}, err
 		}
+	}
+	if err := sm.updateSecret(ctx); err != nil {
+		return Secret{}, err
 	}
 	return *sm.secret, nil
 }
@@ -79,51 +94,29 @@ func (sm *SecretManager) ForceUpdate(ctx context.Context) error {
 	sm.mut.Lock()
 	defer sm.mut.Unlock()
 
-	return sm.updateSecret(ctx, sm.clock.Now(), sm.credential)
+	for sm.updating != nil {
+		if err := sm.waitForUpdate(ctx); err != nil {
+			return err
+		}
+	}
+	return sm.updateSecret(ctx)
 }
 
-// OfferCredential offers an authentication credential to the SecretManager.
-// If the SecretManager already has one, this is a no-op.
-func (sm *SecretManager) OfferCredential(ctx context.Context, cred auth.Credential) error {
-	sm.mut.Lock()
-	defer sm.mut.Unlock()
-	if !sm.credential.IsZero() {
-		return nil
-	}
-	if err := sm.updateSecret(ctx, sm.clock.Now(), cred); err != nil {
-		return err
-	}
-	sm.setCredentialLocked(cred)
-	return nil
-}
-
-// SetCredential replaces the credential used for subsequent secret updates. Unlike
-// [SecretManager.OfferCredential], it overwrites an existing credential, which is needed
-// for short-lived credentials (e.g. JWTs) that must be refreshed over time.
+// SetCredential replaces the credential used for subsequent secret updates.
 func (sm *SecretManager) SetCredential(cred auth.Credential) {
 	sm.mut.Lock()
 	defer sm.mut.Unlock()
-	sm.setCredentialLocked(cred)
-}
 
-// setCredentialLocked stores cred and signals [*SecretManager.Run] that a credential is available.
-// The caller must hold sm.mut.
-func (sm *SecretManager) setCredentialLocked(cred auth.Credential) {
 	sm.credential = cred
-	if !sm.credChanClosed && !cred.IsZero() {
-		sm.credChanClosed = true
-		close(sm.credChan) // signal [*SecretManager.Run]  that a credential has been set
-	}
 }
 
-// Run keeps the secret up-to-date by periodically updating it.
+// Run waits for the first successful exchange, then keeps the secret up-to-date.
 func (sm *SecretManager) Run(ctx context.Context, log *slog.Logger) {
-	// wait for a credential
 	select {
 	case <-ctx.Done():
 		log.InfoContext(ctx, "Context cancelled, stopping...")
 		return
-	case <-sm.credChan:
+	case <-sm.secretReady:
 	}
 
 	const initialBackoff = 5 * time.Second
@@ -131,7 +124,7 @@ func (sm *SecretManager) Run(ctx context.Context, log *slog.Logger) {
 	backoff := initialBackoff
 	for {
 		var wait time.Duration
-		secret, err := sm.LatestSecret(ctx)
+		secret, err := sm.latestSecret(ctx, secretRefreshAhead)
 		if err != nil {
 			if ctx.Err() != nil {
 				log.InfoContext(ctx, "Context cancelled, stopping...")
@@ -143,7 +136,7 @@ func (sm *SecretManager) Run(ctx context.Context, log *slog.Logger) {
 		} else {
 			log.InfoContext(ctx, "Secret updated successfully")
 			backoff = initialBackoff
-			wait = secret.ExpirationDate.Sub(sm.clock.Now())
+			wait = secret.ExpirationDate.Add(-secretRefreshAhead).Sub(sm.clock.Now())
 		}
 
 		select {
@@ -155,11 +148,39 @@ func (sm *SecretManager) Run(ctx context.Context, log *slog.Logger) {
 	}
 }
 
-func (sm *SecretManager) updateSecret(ctx context.Context, now time.Time, cred auth.Credential) error {
+// waitForUpdate waits without holding sm.mut and allows each waiter to cancel independently.
+// The caller must hold sm.mut. It is held again on return.
+func (sm *SecretManager) waitForUpdate(ctx context.Context) error {
+	done := sm.updating
+	sm.mut.Unlock()
+	defer sm.mut.Lock()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-done:
+		return ctx.Err()
+	}
+}
+
+// updateSecret runs network work outside sm.mut. The caller must hold sm.mut
+// and ensure no update is in flight. The lock is held again on return.
+func (sm *SecretManager) updateSecret(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	now := sm.clock.Now()
+	cred := sm.credential
+	sm.updating = make(chan struct{})
+	sm.mut.Unlock()
 	id, data, err := sm.updateSecretFn(ctx, cred)
+	sm.mut.Lock()
+	close(sm.updating)
+	sm.updating = nil
+
 	if err != nil {
 		return err
 	}
+	firstSecret := sm.secret == nil
 	sm.secret = &Secret{
 		ID:   id,
 		Data: data,
@@ -169,6 +190,9 @@ func (sm *SecretManager) updateSecret(ctx context.Context, now time.Time, cred a
 		// To prevent this, we must remove the monotonic part using Round(0).
 		// Cf. https://pkg.go.dev/time#hdr-Monotonic_Clocks
 		ExpirationDate: now.Round(0).Add(secretLifetime - secretRefreshBuffer),
+	}
+	if firstSecret {
+		close(sm.secretReady)
 	}
 	return nil
 }

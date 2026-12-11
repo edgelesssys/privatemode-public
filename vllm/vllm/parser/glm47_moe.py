@@ -24,20 +24,21 @@ import regex as re
 
 from vllm.entrypoints.openai.chat_completion.protocol import ChatCompletionRequest
 from vllm.entrypoints.openai.responses.protocol import ResponsesRequest
+from vllm.exceptions import VLLMValidationError
 from vllm.logger import init_logger
 from vllm.parser.engine.events import EventType
 from vllm.parser.engine.parser_engine import ParserEngine
 from vllm.parser.engine.parser_engine_config import (
+    ArgValueExtender,
     ParserEngineConfig,
     ParserState,
     Transition,
 )
+from vllm.v1.engine.input_processor import MAX_NUM_LOGIT_BIAS_TOKENS
 
 logger = init_logger(__name__)
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
-
     from vllm.tokenizers import TokenizerLike
     from vllm.tool_parsers.abstract_tool_parser import Tool
 
@@ -69,21 +70,86 @@ _PARTIAL_ARG_RE = re.compile(
 )
 
 
-def _glm47_arg_converter(raw_args: str, partial: bool) -> str:
+class _ClosedArgs:
+    """Closed key/value pairs of a raw argument text, reused by longer texts.
+
+    Raw arguments only grow while a call streams, so a parse of a text that
+    extends ``text`` resumes after its last closed value.
+    """
+
+    __slots__ = ("text", "params", "outside")
+
+    def __init__(self) -> None:
+        self.text = ""  # raw text up to the end of the last closed value
+        self.params: dict[str, object] = {}
+        self.outside = ""  # text of ``self.text`` outside the closed pairs
+
+
+def _glm47_parse_args(
+    raw_args: str, partial: bool, closed: _ClosedArgs | None = None
+) -> tuple[dict[str, object], str | None]:
+    """Return the arguments and the key of the open trailing value, if any."""
     params: dict[str, object] = {}
+    outside: list[str] = []
+    pos = 0
+    if closed is not None and raw_args.startswith(closed.text):
+        params.update(closed.params)
+        outside.append(closed.outside)
+        pos = len(closed.text)
+    start = pos
 
-    for match in _ARG_RE.finditer(raw_args):
+    for match in _ARG_RE.finditer(raw_args, pos):
+        outside.append(raw_args[pos : match.start()])
         params[match.group("key").strip()] = match.group("value")
+        pos = match.end()
 
+    if closed is not None and pos > start:
+        closed.text = raw_args[:pos]
+        closed.params = dict(params)
+        closed.outside = "".join(outside)
+
+    open_key = None
     if partial:
-        remaining = _ARG_RE.sub("", raw_args)
+        remaining = "".join(outside) + raw_args[pos:]
         match = _PARTIAL_ARG_RE.search(remaining)
         if match:
             key = match.group("key").strip()
             if key:
                 params[key] = match.group("value")
+                open_key = key
 
-    return json.dumps(params, ensure_ascii=False)
+    return params, open_key
+
+
+def _glm47_arg_converter(
+    raw_args: str, partial: bool, closed: _ClosedArgs | None = None
+) -> str:
+    return json.dumps(
+        _glm47_parse_args(raw_args, partial, closed)[0], ensure_ascii=False
+    )
+
+
+def _glm47_arg_value_extender(
+    raw_args: str, closed: _ClosedArgs | None = None
+) -> ArgValueExtender | None:
+    # The open value runs to the end of raw_args and is the last JSON value,
+    # so a delta appends its JSON-escaped text unless it closes the value.
+    params, open_key = _glm47_parse_args(raw_args, partial=True, closed=closed)
+    if open_key is None or next(reversed(params)) != open_key:
+        return None
+
+    keep = len(ARG_VALUE_END) - 1
+    tail = raw_args[-keep:]
+
+    def extend(delta: str) -> str | None:
+        nonlocal tail
+        text = tail + delta
+        if ARG_VALUE_END in text:
+            return None
+        tail = text[-keep:]
+        return json.dumps(delta, ensure_ascii=False)[1:-1]
+
+    return extend
 
 
 def _glm53_always_thinks(tokenizer: TokenizerLike) -> bool:
@@ -200,6 +266,8 @@ def glm47_moe_config(thinking: bool = True) -> ParserEngineConfig:
         },
         turn_boundary_tokens=GLM_TURN_BOUNDARIES,
         arg_converter=_glm47_arg_converter,
+        arg_structural_chars=frozenset(">"),
+        arg_value_extender=_glm47_arg_value_extender,
         stream_arg_deltas=True,
         tool_args_json=False,
         validate_tool_names=True,
@@ -208,9 +276,6 @@ def glm47_moe_config(thinking: bool = True) -> ParserEngineConfig:
 
 class Glm47MoeParser(ParserEngine):
     """GLM-4.7 parser backed by the declarative parser engine."""
-
-    # On the class: Ling3Parser skips this __init__ but inherits _reset().
-    _prompt_closes_reasoning = False
 
     def __init__(
         self,
@@ -241,19 +306,13 @@ class Glm47MoeParser(ParserEngine):
             glm47_moe_config(thinking=self.thinking_enabled),
         )
         super().__init__(tokenizer, tools, **kwargs)
-
-    def set_prompt_token_ids(self, prompt_token_ids: Sequence[int]) -> None:
-        # The template actually used (e.g. --chat-template) may have rendered a
-        # closed <think></think> although the shipped one always thinks: the
-        # output is then content.
-        self._prompt_closes_reasoning = self.thinking_enabled and (
-            self.is_reasoning_end(list(prompt_token_ids))
-        )
-
-    def _reset(self, initial_state: ParserState | None = None) -> None:
-        if initial_state is None and self._prompt_closes_reasoning:
-            initial_state = ParserState.CONTENT
-        super()._reset(initial_state=initial_state)
+        # Each streaming conversion resumes after the last closed pair.
+        if self._arg_converter is _glm47_arg_converter:
+            closed = _ClosedArgs()
+            self._arg_converter = functools.partial(_glm47_arg_converter, closed=closed)
+            self._arg_value_extender = functools.partial(
+                _glm47_arg_value_extender, closed=closed
+            )
 
     def adjust_request(
         self, request: ChatCompletionRequest | ResponsesRequest
@@ -264,13 +323,23 @@ class Glm47MoeParser(ParserEngine):
         # renderer then calls this only because glm47 is also the reasoning
         # parser. logit_bias is rejected with speculative decoding.
         tool_call_start_id = self.vocab.get(TOOL_CALL_START)
-        if tool_call_start_id is not None and (
-            not request.tools or request.tool_choice == "none"
+        if tool_call_start_id is None or (
+            request.tools and request.tool_choice != "none"
         ):
-            request.logit_bias = {
-                **(request.logit_bias or {}),
-                str(tool_call_start_id): -100.0,
-            }
+            return request
+        logit_bias = request.logit_bias or {}
+        key = str(tool_call_start_id)
+        # The ban takes one of the runner's slots: count only the client's entries
+        # so the error matches what was sent.
+        if key not in logit_bias and len(logit_bias) >= MAX_NUM_LOGIT_BIAS_TOKENS:
+            limit = MAX_NUM_LOGIT_BIAS_TOKENS - 1
+            raise VLLMValidationError(
+                f"logit_bias may hold at most {limit} tokens on requests that "
+                f"allow no tool call, got {len(logit_bias)}.",
+                parameter="logit_bias",
+                value=len(logit_bias),
+            )
+        request.logit_bias = {**logit_bias, key: -100.0}
         return request
 
     def _emit_name_delta(self, idx: int, deltas, name: str | None) -> None:

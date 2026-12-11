@@ -60,16 +60,16 @@ func SecretManager(ctx context.Context, flags Flags, httpClient *http.Client, lo
 
 	secretUpdater := updater.New(ssClient, caGetter, log)
 
-	sm := newSecretManager(secretUpdater, currentManifest, mfLogger)
+	sm := newSecretManager(secretUpdater, currentManifest, mfLogger, auth.APIKey(flags.APIKey))
 	if !flags.DeferAttestation {
-		if err := sm.OfferCredential(ctx, auth.APIKey(flags.APIKey)); err != nil {
+		if _, err := sm.LatestSecret(ctx); err != nil {
 			return nil, nil, fmt.Errorf("trying API key: %w", err)
 		}
 	}
 	return sm, currentManifest, nil
 }
 
-func newSecretManager(secretUpdater *updater.Updater, currentManifest func() string, mfLogger *manifestlog.Logger) *secretmanager.SecretManager {
+func newSecretManager(secretUpdater *updater.Updater, currentManifest func() string, mfLogger *manifestlog.Logger, cred auth.Credential) *secretmanager.SecretManager {
 	return secretmanager.New(func(ctx context.Context, cred auth.Credential) (string, []byte, error) {
 		id, data, err := secretUpdater.UpdateSecret(ctx, cred)
 		if err != nil {
@@ -81,5 +81,5 @@ func newSecretManager(secretUpdater *updater.Updater, currentManifest func() str
 			}
 		}
 		return id, data, nil
-	})
+	}, cred)
 }

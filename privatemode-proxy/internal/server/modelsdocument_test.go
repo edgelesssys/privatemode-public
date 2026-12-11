@@ -105,7 +105,8 @@ func TestModelsDocumentListModels(t *testing.T) {
 
 func TestModelsEndpointRouting(t *testing.T) {
 	const doc = `{"data":[{"id":"static"}]}`
-	const forwarded = `{"data":[{"id":"forwarded"}]}`
+	const forwardedModel = `{"id":"forwarded","capabilities":{"effort":{"supported":true,"none":{"supported":true},"low":{"supported":true},"medium":{"supported":false},"high":{"supported":true},"max":{"supported":true}},"default_reasoning_effort":"max"}}`
+	const forwarded = `{"data":[` + forwardedModel + `]}`
 
 	testCases := map[string]struct {
 		withDocument    bool
@@ -115,6 +116,7 @@ func TestModelsEndpointRouting(t *testing.T) {
 	}{
 		"document configured":                           {withDocument: true, wantCode: http.StatusOK, wantBody: doc},
 		"document not configured, request is forwarded": {wantCode: http.StatusOK, wantBody: forwarded},
+		"retrieve model is forwarded":                   {modelPathSuffix: "/forwarded", wantCode: http.StatusOK, wantBody: forwardedModel},
 		"retrieve model from document":                  {withDocument: true, modelPathSuffix: "/static", wantCode: http.StatusOK, wantBody: `{"id":"static"}`},
 		"nonexistent model in document returns 404":     {withDocument: true, modelPathSuffix: "/does-not-exist", wantCode: http.StatusNotFound},
 	}
@@ -124,8 +126,12 @@ func TestModelsEndpointRouting(t *testing.T) {
 			require := require.New(t)
 			assert := assert.New(t)
 
-			backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				assert.False(tc.withDocument, "document requests must not be forwarded")
+				if r.URL.Path == constants.OpenAIModelsEndpoint+"/forwarded" {
+					_, _ = w.Write([]byte(forwardedModel))
+					return
+				}
 				_, _ = w.Write([]byte(forwarded))
 			}))
 			defer backend.Close()

@@ -13,6 +13,7 @@ always builds vLLM itself. Review the generated URLs, versions and hashes.
 """
 
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -25,6 +26,18 @@ cubins = next(wheel for wheel in previous if wheel["name"] == "flashinfer-cubin"
 jit_cache = [
     wheel for wheel in previous if wheel["name"].startswith("flashinfer-jit-cache")
 ]
+# Torch (and FlashInfer's nccl-extensions) pin an older NCCL than upstream's
+# image, which overrides it with the Dockerfile's NCCL_VERSION. Torch's NCCL
+# makes tensor-parallel decoding under load markedly slower. The CUDA build does
+# not use NCCL, so only the serving lock overrides it.
+nccl = re.search(
+    r"^ARG NCCL_VERSION=(\S+)$",
+    (package.parents[1] / "docker" / "Dockerfile").read_text(),
+    re.MULTILINE,
+)
+if not nccl:
+    sys.exit("docker/Dockerfile has no ARG NCCL_VERSION")
+nccl = nccl.group(1)
 with tempfile.TemporaryDirectory() as directory:
     directory = Path(directory)
     requirements = directory / "requirements.txt"
@@ -33,9 +46,10 @@ with tempfile.TemporaryDirectory() as directory:
         f"flashinfer-cubin @ {cubins['url']}\n"
         # Retain NIXL for the chart's patched KV-transfer support. Keep its
         # release pin in sync with upstream requirements/kv_connectors.txt.
-        "nixl==1.5.0\n"
-        # Runs privatemode-audio-decoder and compiles its .cwasm, which loads
-        # only with this exact version. The wheel's pin is read from the lock.
+        "nixl==1.5.2\n"
+        # Runs the audio and image decoder wheels and compiles their .cwasm,
+        # which loads only with this exact version. Their pins are read from
+        # the lock.
         # By URL: the py3-none-any wheel, uv's first choice, holds only the
         # Windows library.
         "wasmtime @ https://files.pythonhosted.org/packages/d5/9d/"
@@ -48,7 +62,10 @@ with tempfile.TemporaryDirectory() as directory:
             f"{wheel['name']} @ {wheel['url']}\n"
             for wheel in build
             if wheel["name"] in ("torch", "triton")
-            or wheel["name"].startswith("nvidia-")
+            or (
+                wheel["name"].startswith("nvidia-")
+                and not wheel["name"].startswith("nvidia-nccl-")
+            )
         )
         + "".join(
             f"{wheel['name']} @ {wheel['url']}\n"
@@ -64,6 +81,12 @@ with tempfile.TemporaryDirectory() as directory:
             )
         )
     )
+    overrides = directory / "overrides.txt"
+    # The build lock names the CUDA-major NCCL package. Fails if it has none.
+    nccl_package = next(
+        wheel["name"] for wheel in build if wheel["name"].startswith("nvidia-nccl-")
+    )
+    overrides.write_text(f"{nccl_package}=={nccl}\n")
     lock = directory / "pylock.toml"
     subprocess.run(
         [
@@ -73,6 +96,8 @@ with tempfile.TemporaryDirectory() as directory:
             str(requirements),
             "--constraint",
             str(constraints),
+            "--override",
+            str(overrides),
             "--python-version",
             "3.12",
             "--python-platform",

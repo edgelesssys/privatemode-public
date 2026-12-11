@@ -1,10 +1,5 @@
-# Copyright Edgeless Systems GmbH.
-# Copyright contributors to the vLLM project.
-#
-# Based on Apache-2.0 licensed code from vLLM.
-# Modifications by Edgeless Systems GmbH are proprietary.
-# See LICENSE and vllm/LICENSE.upstream
-
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 import argparse
 import contextlib
 import json
@@ -36,8 +31,7 @@ from vllm.logger import init_logger
 from vllm.usage.usage_lib import UsageContext, is_usage_stats_enabled, usage_message
 from vllm.utils.network_utils import ZmqListener, get_open_zmq_ipc_path, get_tcp_uri
 from vllm.utils.system_utils import decorate_logs, kill_process_tree, set_process_title
-from vllm.utils.torch_utils import PIN_MEMORY
-from vllm.v1.conf_compute_utils import staged_h2d
+from vllm.utils.torch_utils import PIN_MEMORY, TORCH_DTYPE_TO_NUMPY_DTYPE
 from vllm.v1.core.sched.output import SchedulerOutput
 
 if TYPE_CHECKING:
@@ -146,8 +140,6 @@ class CpuGpuBuffer:
         cpu, gpu = self.cpu, self.gpu
         if n is not None:
             cpu, gpu = cpu[:n], gpu[:n]
-        if gpu.is_cuda:
-            return staged_h2d(cpu, out=gpu)
         return gpu.copy_(cpu.pin_memory() if PIN_MEMORY else cpu, non_blocking=True)
 
     def copy_to_cpu(self, n: int | None = None) -> torch.Tensor:
@@ -339,7 +331,7 @@ class RustFrontendProcessManager:
             inherited_fds.append(grpc_fd)
         if stats_update_address is not None:
             cmd.extend(["--coordinator-address", stats_update_address])
-        from vllm.entrypoints.serve.utils.api_utils import jsonify_non_default_args
+        from vllm.entrypoints.common.startup import jsonify_non_default_args
 
         args_dict = jsonify_non_default_args(
             args,
@@ -374,7 +366,7 @@ class RustFrontendProcessManager:
 
         # The subprocess needs the real values, but the log must not carry
         # credentials such as api_key or hf_token.
-        from vllm.entrypoints.serve.utils.api_utils import redact_sensitive_args
+        from vllm.entrypoints.common.startup import redact_sensitive_args
 
         redacted_json = json.dumps(redact_sensitive_args(args_dict), sort_keys=True)
         logger.info("Launching Rust frontend: %s", " ".join(cmd[:-1] + [redacted_json]))
@@ -680,19 +672,6 @@ def _shutdown_processes_and_cleanup_listeners(
             listener.cleanup()
 
 
-def copy_slice(
-    from_tensor: torch.Tensor, to_tensor: torch.Tensor, length: int
-) -> torch.Tensor:
-    """Copy the first length elements of a tensor into another tensor in a
-    non-blocking manner.
-
-    Used to copy pinned CPU tensor data to pre-allocated GPU tensors.
-
-    Returns the sliced target tensor.
-    """
-    return to_tensor[:length].copy_(from_tensor[:length], non_blocking=True)
-
-
 def report_usage_stats(
     vllm_config, usage_context: UsageContext = UsageContext.ENGINE_CONTEXT
 ) -> None:
@@ -748,7 +727,11 @@ def report_usage_stats(
             # Common configuration
             "dtype": str(model_config.dtype),
             "block_size": vllm_config.cache_config.block_size,
-            "gpu_memory_utilization": vllm_config.cache_config.gpu_memory_utilization,
+            # Reported at worker init: the extensible KV cache default (1.0) is
+            # still shown if the driver probe later falls back to 0.92.
+            "gpu_memory_utilization": (
+                vllm_config.cache_config.resolved_gpu_memory_utilization
+            ),
             "kv_cache_memory_bytes": vllm_config.cache_config.kv_cache_memory_bytes,
             # Quantization
             "quantization": model_config.quantization,
@@ -819,6 +802,15 @@ def tensor_data(tensor: torch.Tensor) -> memoryview:
         A memoryview of the tensor data as uint8.
 
     """
+    if tensor.is_cpu and tensor.is_contiguous():
+        # Avoid several torch ops, each of which releases and re-acquires the GIL.
+        # View dtypes NumPy cannot export as bytes.
+        try:
+            if tensor.dtype not in TORCH_DTYPE_TO_NUMPY_DTYPE:
+                tensor = tensor.view(torch.uint8)
+            return memoryview(tensor.numpy()).cast("B")
+        except (TypeError, RuntimeError):
+            pass
     return tensor.flatten().cpu().contiguous().view(torch.uint8).numpy().data
 
 

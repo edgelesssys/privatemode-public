@@ -23,6 +23,12 @@ for package in lock["packages"]:
         continue
     wheel = package.get("archive") or package["wheels"][0]
     assert wheel["url"].endswith(".whl"), "Only remote wheel inputs are supported"
+    # An older uv lists wheels for every platform, and the first may be macOS.
+    platform = wheel["url"].removesuffix(".whl").rsplit("-", 1)[-1]
+    glibc = platform.startswith(("manylinux", "linux_"))
+    assert platform == "any" or (glibc and "x86_64" in platform), (
+        f"Not a Linux x86_64 wheel: {wheel['url']}"
+    )
     wheels.append(
         {
             "name": package["name"],

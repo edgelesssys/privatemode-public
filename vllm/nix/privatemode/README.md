@@ -12,6 +12,16 @@ image. Its native binaries and generated `_version.py` remain upstream's.
 The GPU image environment is restricted to H100 / B200 / B300 GPUs to keep it
 small.
 
+## License
+
+The fork's sources are published under `vllm/` in Privatemode's public
+repository, `edgelesssys/privatemode-public`. There, the root `LICENSE` is
+Edgeless Systems' license and `vllm/LICENSE.upstream` is vLLM's Apache-2.0
+license. This is why the fork's file headers read
+`See LICENSE and vllm/LICENSE.upstream`. In the private `edgelesssys/vllm`
+repository, vLLM's license is the root `LICENSE.upstream`; Edgeless Systems'
+`LICENSE` exists only in the public repository.
+
 ## Build and check
 
 From the repository root, using the committed `flake.lock`:
@@ -57,13 +67,23 @@ archive, not its already-built CUDA, Rust or Python dependencies.
 The normal package outputs are `vllm.bin` (the serving environment) and
 `vllm.image` (a zstd-compressed Docker archive). Intermediate outputs
 `src`, `buildEnvironment`, `cudaExtensions`, `rustArtifacts` and `pythonWheel`
-allow inspecting and rebuilding individual stages. `guestLibs`, `guestModule`,
-`guestAot` and `audioDecoderWheel` are the stages of the Wasm audio decoder.
+allow inspecting and rebuilding individual stages. `audioDecoder.guestLibs`,
+`audioDecoder.guestModule`, `audioGuestAot` and `audioDecoderWheel` are the
+stages of the Wasm audio decoder; `imageDecoder.guestModule`, `imageGuestAot`
+and `imageDecoderWheel` those of the Wasm image decoder.
 
 Both vLLM images are built and published separately from the regular container
-image CI. After qualification, set `workloads.image.version` and
-`workloads.cpuImage.version` to the published tags and digests; the application
-digest updater leaves these independently released images unchanged.
+image CI. Build and publish both from a clean checkout of the commit:
+
+```sh
+GHCR_TOKEN=... nix/privatemode/publish-images.sh release   # usage: [--only gpu|cpu] release|dev
+```
+
+`release` tags `ghcr.io/edgelesssys/vllm:v<version>-nix-<commit>[-cpu]` and
+accepts only commits on `v<version>-patches`. Production pins only these. `dev`
+tags any commit as `dev-v<version>-nix-<commit>[-cpu]` for testing. The script
+prints the chart values with the pushed digests. The application digest
+updater leaves these images unchanged.
 
 The build specifies `9.0;10.0;10.3` architectures instead of discovering a GPU.
 It requires no GPU device or driver. Use `--cores 8 --max-jobs 1` for the
@@ -94,8 +114,13 @@ Consumers must pin both the fork revision and its NAR hash.
 
 ## Updating the package
 
-1. Update the fork to the intended release, `version` in `package.nix`, and the CPU base digest
-   and archive hash in `cpu-image.nix` for the same release.
+The upgrade runs steps 1 to 4 (`.github/ci/upgrade/refresh-nix-pins.sh`) and
+verifies the hand-pinned hashes and step 4 with
+`.github/ci/upgrade/refresh-nix-pins.sh --check`.
+
+1. Update the fork to the intended release, and the CPU base digest and archive
+   hash in `cpu-image.nix` for the same release. `new-release-branch.sh` sets
+   `version` in `package.nix` when it creates the release branch.
    Review upstream `requirements/build/cuda.txt`, `requirements/cuda.txt`,
    `requirements/kv_connectors.txt`, `CMakeLists.txt`, external-project CMake
    files and `rust/Cargo.lock`. Update `sources.nix` and the cargo vendor hash;
@@ -118,20 +143,51 @@ Consumers must pin both the fork revision and its NAR hash.
 
 3. Review the FlashInfer cubin URL, NIXL release, CUDA-specific media wheel
    pins and the Wasmtime wheel URL before resolving the serving lock. Bump
-   Wasmtime on its security releases; the audio decoder's `.cwasm` is
-   recompiled with the locked wheel.
+   Wasmtime on its security releases; the audio and image decoders' `.cwasm`
+   files are recompiled with the locked wheel.
 
    ```sh
-   .venv/bin/python nix/privatemode/update-runtime-lock.py 0.32.0
+   .venv/bin/python nix/privatemode/update-runtime-lock.py <version>
    ```
 
    The resolver constrains Torch/CUDA to the build lock and media wheels to
    their runtime-lock URLs to keep native dependencies ABI-compatible. It reads
    upstream vLLM wheel metadata but excludes that wheel from the installed
-   inputs. Review every changed URL, version and digest. Audio dependencies
-   are part of `runtime-wheels.json`.
-4. Run formatting, Python lint and the image builds above.
-5. Validate the exact image digest on the intended GPU profiles before rollout,
+   inputs. Like upstream's image, it overrides Torch's NCCL pin with
+   `NCCL_VERSION` from `docker/Dockerfile`. Review every changed URL, version
+   and digest. Audio dependencies are part of `runtime-wheels.json`.
+4. Compare the serving lock with the versions upstream's CUDA image ships:
+
+   ```sh
+   python3 nix/privatemode/check-upstream-versions.py
+   ```
+
+   The lock comes from the vLLM wheel's metadata, but upstream's Dockerfile
+   installs more than that metadata names. For example, it replaces Torch's
+   NCCL with its `NCCL_VERSION`, and Torch's older NCCL made tensor-parallel
+   decoding much slower. The check fails when the lock differs from an exact pin
+   in upstream's CUDA requirements, or from the Dockerfile's CUDA, NCCL or Python
+   version. It also fails when any other argument in `docker/versions.json` is
+   new or has changed since `upstream-versions.json` reviewed it. For such an
+   argument, find what it installs in upstream's image. If our image needs it,
+   make the lock follow it, as `update-runtime-lock.py` does for NCCL.
+   Otherwise, record the new value and why it doesn't apply in
+   `upstream-versions.json`.
+5. To bump the image decoder's guest crates, or after editing its
+   `Cargo.toml`, run
+   `nix/privatemode/assets/privatemode-image-decoder/guest/update-lock.sh`
+   (arguments go to `cargo update`, e.g. `-p image`). The replaced zune-jpeg
+   release candidate is pinned by version and checksum in
+   `image-decoder.nix`. A release upgrade usually needs this step too: it
+   moves the nixpkgs pin in `flake.lock`, which changes the Rust toolchain
+   and C libraries of the audio and image decoder guests even when
+   `Cargo.lock` is untouched, and it can move Pillow and Wasmtime in
+   `runtime-wheels.json`. Run the full compare suites of both decoders
+   before merging a decoder change and after such an upgrade. The
+   deprecated image formats are removed through `deprecatedFormats` in
+   `image-decoder.nix`, where the removal steps are listed.
+6. Run formatting, Python lint and the image builds above.
+7. Validate the exact image digest on the intended GPU profiles before rollout,
    including cold-cache/offline startup, security, logger accounting and cleanup.
 
 ## Security improvements over the upstream image
@@ -147,6 +203,9 @@ Consumers must pin both the fork revision and its NAR hash.
 - **Offline defaults:** Hugging Face and FlashInfer downloads are disabled, as
   is vLLM usage reporting. Missing model or kernel artifacts fail instead of
   being fetched at runtime.
+- **Confidential Computing mode:** the entrypoint sets
+  `VLLM_CONFIDENTIAL_COMPUTE=1`, so vLLM uses staged host-device copies instead
+  of pinned UVA buffers without relying on NVML detection.
 - **Privilege and network isolation:** when configured through its
   `PRIVATEMODE_*` environment variables, the entrypoint installs network
   restrictions, switches to a numeric UID, drops all capabilities and enables

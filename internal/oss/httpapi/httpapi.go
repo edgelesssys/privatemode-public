@@ -16,6 +16,10 @@ import (
 // ErrUnauthorized is returned if the API returned 401, indicating that the credential is invalid.
 var ErrUnauthorized = errors.New(http.StatusText(http.StatusUnauthorized))
 
+// Allow room for attestation evidence and manifests while bounding memory use
+// before the response is authenticated. This does not apply to inference streams.
+const maxResponseBytes = 16 * 1024 * 1024
+
 // Do performs an HTTP request to the Privatemode API.
 func Do(ctx context.Context, client *http.Client, method, url string, reqBody []byte, cred auth.Credential, extraHTTPHeaders http.Header) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, method, url, bytes.NewReader(reqBody))
@@ -34,16 +38,19 @@ func Do(ctx context.Context, client *http.Client, method, url string, reqBody []
 		return nil, fmt.Errorf("doing request: %w", err)
 	}
 	defer resp.Body.Close()
-	respBody, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, fmt.Errorf("reading response body: %w", err)
-	}
 	if resp.StatusCode == http.StatusUnauthorized {
 		return nil, fmt.Errorf("%w (status code: %d)", ErrUnauthorized, resp.StatusCode)
 	}
 	if resp.StatusCode != http.StatusOK {
 		// Callers log these errors; never include potentially sensitive response bodies.
 		return nil, fmt.Errorf("unexpected status code: %d", resp.StatusCode)
+	}
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("reading response body: %w", err)
+	}
+	if len(respBody) > maxResponseBytes {
+		return nil, fmt.Errorf("response body exceeds %d bytes", maxResponseBytes)
 	}
 	return respBody, nil
 }

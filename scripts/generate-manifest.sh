@@ -18,6 +18,6 @@ SECRET_SERVICE_K8S_HEADLESS_DOMAIN="*.secret-service-headless.$(yq 'select(.meta
 export SECRET_SERVICE_K8S_INTERNAL_DOMAIN SECRET_SERVICE_K8S_HEADLESS_DOMAIN
 "$dir/scripts/adjust-manifest.sh" manifest.json
 
-# the machines on Scaleway are Genoa machines, so remove the Milan reference values
+# the machines on Scaleway are Genoa machines, so remove other reference values
 # to have a minimal manifest.
-yq eval -i 'del(.ReferenceValues.snp[] | select(.ProductName == "Milan"))' manifest.json
+yq eval -i 'del(.ReferenceValues.snp[] | select(.ProductName != "Genoa"))' manifest.json

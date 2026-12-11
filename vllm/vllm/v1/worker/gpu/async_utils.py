@@ -1,10 +1,5 @@
-# Copyright Edgeless Systems GmbH.
-# Copyright contributors to the vLLM project.
-#
-# Based on Apache-2.0 licensed code from vLLM.
-# Modifications by Edgeless Systems GmbH are proprietary.
-# See LICENSE and vllm/LICENSE.upstream
-
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 import contextlib
 from collections.abc import Iterator
 from dataclasses import dataclass, field
@@ -15,8 +10,10 @@ import torch
 
 import vllm.envs as envs
 from vllm.model_executor.layers.fused_moe.all2all_utils import get_ep_all2all_manager
+from vllm.platforms import current_platform
 from vllm.v1.outputs import (
     AsyncModelRunnerOutput,
+    KVConnectorOutput,
     LogprobsTensors,
     ModelRunnerOutput,
     PoolerOutput,
@@ -135,64 +132,50 @@ class AsyncOutput(AsyncModelRunnerOutput):
         self.sampler_output = sampler_output
         self.num_sampled_tokens = num_sampled_tokens
         self.pending_aux_output = pending_aux_output
-        self.copy_stream = copy_stream
         # Blocking (sleep) event to avoid busy-polling the CUDA driver lock.
         self.copy_event = torch.cuda.Event(blocking=True)
         self._has_fault: torch.Tensor | None = None
-        self._fault_gpu: torch.Tensor | None = None
-
-        # Under Confidential Computing the D2H copies are host-synchronous:
-        # issued here, they would block the scheduling thread until the
-        # forward and sampling finished, delaying the next step. Defer them to
-        # get_output(), which waits for the copies anyway.
-        self._src_ready_event = torch.cuda.Event(blocking=True)
-        self._src_ready_event.record(main_stream)
+        self._has_fault_gpu: torch.Tensor | None = None
         if check_ep_fault:
-            # Query the all2all mask now, ordered after this step and on this
-            # thread like the other all2all calls; defer the readback.
-            with stream(copy_stream, main_stream):
-                copy_stream.wait_stream(main_stream)
-                self._fault_gpu = get_ep_all2all_manager().query_fault()
+            # Computed on the main stream: the copy stream only carries copies.
+            self._has_fault_gpu = get_ep_all2all_manager().query_fault()
 
-    def _issue_copies(self) -> None:
-        """Issue the D2H copies on the current stream and record copy_event."""
-        sampler_output = self.sampler_output
-        self.sampled_token_ids = async_copy_to_np(sampler_output.sampled_token_ids)
-        self.logprobs_tensors: LogprobsTensors | None = None
-        if sampler_output.logprobs_tensors is not None:
-            self.logprobs_tensors = sampler_output.logprobs_tensors.to_cpu_nonblocking()
-        self.num_nans: np.ndarray | None = None
-        if sampler_output.num_nans is not None:
-            self.num_nans = async_copy_to_np(sampler_output.num_nans)
-        self.num_sampled_tokens_np = async_copy_to_np(self.num_sampled_tokens)
-        self.sampling_mask_tensors: SamplingMaskTensors | None = None
-        if sampler_output.sampling_mask_tensors is not None:
-            self.sampling_mask_tensors = (
-                sampler_output.sampling_mask_tensors.to_cpu_nonblocking()
-            )
-        self.prompt_logprobs_dict = {
-            k: v.to_cpu_nonblocking() if v is not None else None
-            for k, v in self.model_runner_output.prompt_logprobs_dict.items()
-        }
-        token_id_logprobs = self.model_runner_output.prompt_token_id_logprobs_dict
-        self.prompt_token_id_logprobs_dict = {
-            k: v.to("cpu", non_blocking=True) for k, v in token_id_logprobs.items()
-        }
-        if self.pending_aux_output is not None:
-            self.pending_aux_output.enqueue_cpu_copy(
-                num_sampled=self.num_sampled_tokens_np,
-                num_rejected=async_copy_to_np(sampler_output.num_rejected),
-            )
-        if self._fault_gpu is not None:
-            self._has_fault = self._fault_gpu.to("cpu", non_blocking=True)
-        self.copy_event.record(self.copy_stream)
+        with stream(copy_stream, main_stream):
+            copy_stream.wait_stream(main_stream)
+
+            self.sampled_token_ids = async_copy_to_np(sampler_output.sampled_token_ids)
+            self.logprobs_tensors: LogprobsTensors | None = None
+            if sampler_output.logprobs_tensors is not None:
+                self.logprobs_tensors = (
+                    sampler_output.logprobs_tensors.to_cpu_nonblocking()
+                )
+            self.num_nans: np.ndarray | None = None
+            if sampler_output.num_nans is not None:
+                self.num_nans = async_copy_to_np(sampler_output.num_nans)
+            self.num_sampled_tokens_np = async_copy_to_np(num_sampled_tokens)
+            self.sampling_mask_tensors: SamplingMaskTensors | None = None
+            if sampler_output.sampling_mask_tensors is not None:
+                self.sampling_mask_tensors = (
+                    sampler_output.sampling_mask_tensors.to_cpu_nonblocking()
+                )
+            self.prompt_logprobs_dict = {
+                k: v.to_cpu_nonblocking() if v is not None else None
+                for k, v in self.model_runner_output.prompt_logprobs_dict.items()
+            }
+            token_id_logprobs = self.model_runner_output.prompt_token_id_logprobs_dict
+            self.prompt_token_id_logprobs_dict = {
+                k: v.to("cpu", non_blocking=True) for k, v in token_id_logprobs.items()
+            }
+            if self.pending_aux_output is not None:
+                self.pending_aux_output.enqueue_cpu_copy(
+                    num_sampled=self.num_sampled_tokens_np,
+                    num_rejected=async_copy_to_np(sampler_output.num_rejected),
+                )
+            if self._has_fault_gpu is not None:
+                self._has_fault = self._has_fault_gpu.to("cpu", non_blocking=True)
+            self.copy_event.record(copy_stream)
 
     def get_output(self) -> ModelRunnerOutput:
-        # Sleep until the sources exist, then copy from this thread.
-        self._src_ready_event.synchronize()
-        # Not stream(): it would leave this thread on the main stream.
-        with torch.cuda.stream(self.copy_stream):
-            self._issue_copies()
         self.copy_event.synchronize()
 
         # NOTE(woosuk): The following code is to ensure compatibility with
@@ -238,6 +221,10 @@ class AsyncOutput(AsyncModelRunnerOutput):
 
         return self.model_runner_output
 
+    def get_kv_connector_output(self) -> KVConnectorOutput | None:
+        """Get the KV connector output for this async output."""
+        return self.model_runner_output.kv_connector_output
+
 
 class AsyncPoolingOutput(AsyncModelRunnerOutput):
     def __init__(
@@ -250,38 +237,30 @@ class AsyncPoolingOutput(AsyncModelRunnerOutput):
     ):
         self.model_runner_output = model_runner_output
         self.pooler_output = pooler_output
-        self.finished_mask = finished_mask
-        self.copy_stream = copy_stream
         # Blocking (sleep) event to avoid busy-polling the CUDA driver lock.
         self.copy_event = torch.cuda.Event(blocking=True)
 
-        # Same deferral as AsyncOutput.
-        self._src_ready_event = torch.cuda.Event(blocking=True)
-        self._src_ready_event.record(main_stream)
-
-    def _issue_copies(self) -> None:
-        if isinstance(self.pooler_output, torch.Tensor) and all(self.finished_mask):
-            self.pooler_output_cpu: PoolerOutput = self.pooler_output.to(
-                "cpu", non_blocking=True
-            )
-        else:
-            outputs = (
-                self.pooler_output.unbind()
-                if isinstance(self.pooler_output, torch.Tensor)
-                else self.pooler_output
-            )
-            self.pooler_output_cpu = [
-                None
-                if output is None or not is_finished
-                else output.to("cpu", non_blocking=True)
-                for output, is_finished in zip(outputs, self.finished_mask, strict=True)
-            ]
-        self.copy_event.record(self.copy_stream)
+        with stream(copy_stream, main_stream):
+            copy_stream.wait_stream(main_stream)
+            if isinstance(self.pooler_output, torch.Tensor) and all(finished_mask):
+                self.pooler_output_cpu: PoolerOutput = self.pooler_output.to(
+                    "cpu", non_blocking=True
+                )
+            else:
+                outputs = (
+                    self.pooler_output.unbind()
+                    if isinstance(self.pooler_output, torch.Tensor)
+                    else self.pooler_output
+                )
+                self.pooler_output_cpu = [
+                    None
+                    if output is None or not is_finished
+                    else output.to("cpu", non_blocking=True)
+                    for output, is_finished in zip(outputs, finished_mask, strict=True)
+                ]
+            self.copy_event.record(copy_stream)
 
     def get_output(self) -> ModelRunnerOutput:
-        self._src_ready_event.synchronize()
-        with torch.cuda.stream(self.copy_stream):
-            self._issue_copies()
         if isinstance(self.pooler_output_cpu, torch.Tensor):
             pooler_output = list(self.pooler_output_cpu.unbind(dim=0))
         else:
@@ -290,9 +269,26 @@ class AsyncPoolingOutput(AsyncModelRunnerOutput):
         self.model_runner_output.pooler_output = pooler_output
         return self.model_runner_output
 
+    def get_kv_connector_output(self) -> KVConnectorOutput | None:
+        """Get the KV connector output for this async output."""
+        return self.model_runner_output.kv_connector_output
+
 
 def async_copy_to_np(x: torch.Tensor) -> np.ndarray:
     return x.to("cpu", non_blocking=True, copy=True).numpy()
+
+
+def new_d2h_stream(device: torch.device | int | None = None) -> torch.cuda.Stream:
+    """Create a stream for non_blocking D2H copies.
+
+    It must only carry copies: compute anything it copies on the producer stream
+    first (see `conf_compute_utils.new_external_d2h_stream()`).
+    """
+    if not current_platform.is_confidential_compute():
+        return torch.cuda.Stream(device)
+    from vllm.v1.conf_compute_utils import new_external_d2h_stream
+
+    return new_external_d2h_stream(device)
 
 
 @contextlib.contextmanager

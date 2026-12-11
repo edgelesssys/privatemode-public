@@ -280,11 +280,11 @@ func (c *Client) Initialize(ctx context.Context, expectedManifest []byte) error 
 	secretClient := secretclient.New(c.httpClient, apiHost, c.extraHTTPHeaders)
 	secretUpdater := updater.New(secretClient, meshCAAdapter, c.log.WithGroup("secret-updater"))
 
-	c.secretManager = secretmanager.New(secretUpdater.UpdateSecret)
+	c.secretManager = secretmanager.New(secretUpdater.UpdateSecret, c.cred)
 
-	c.log.DebugContext(ctx, "Offering credential")
-	if err := c.secretManager.OfferCredential(ctx, c.cred); err != nil {
-		return fmt.Errorf("offering credential to secret manager: %w", err)
+	c.log.DebugContext(ctx, "Getting initial secret")
+	if _, err := c.secretManager.LatestSecret(ctx); err != nil {
+		return fmt.Errorf("getting initial secret: %w", err)
 	}
 	return nil
 }

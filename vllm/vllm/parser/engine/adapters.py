@@ -1,9 +1,5 @@
-# Copyright Edgeless Systems GmbH.
-# Copyright contributors to the vLLM project.
-#
-# Based on Apache-2.0 licensed code from vLLM.
-# Modifications by Edgeless Systems GmbH are proprietary.
-# See LICENSE and vllm/LICENSE.upstream
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 """Adapters that expose :class:`ParserEngine` through the legacy
 :class:`ReasoningParser` and :class:`ToolParser` interfaces.
 
@@ -53,7 +49,6 @@ class ParserEngineReasoningAdapter(ReasoningParser):
         self._parser_engine = self._parser_engine_cls(tokenizer, **kwargs)  # type: ignore[call-arg]
         self._parser_engine_kwargs = kwargs
         self._counting_parser_engine: ParserEngine | None = None
-        self._prompt_token_ids: Sequence[int] | None = None
         # TODO: Remove once Responses finalization reuses accumulated streaming
         # parser results instead of reparsing the complete output.
         self._streaming_count_valid = False
@@ -68,13 +63,12 @@ class ParserEngineReasoningAdapter(ReasoningParser):
             self._parser_engine.skip_tool_parsing = saved
 
     def is_reasoning_end(self, input_ids: Sequence[int]) -> bool:
-        return self._parser_engine.is_reasoning_end(list(input_ids))
+        return self._parser_engine.is_reasoning_end(input_ids)
 
     def find_reasoning_end(self, token_ids: Sequence[int]) -> ReasoningEnd | None:
         return self._parser_engine.find_reasoning_end(token_ids)
 
     def set_prompt_token_ids(self, prompt_token_ids: Sequence[int]) -> None:
-        self._prompt_token_ids = prompt_token_ids
         self._parser_engine.set_prompt_token_ids(prompt_token_ids)
         if self._counting_parser_engine is not None:
             self._counting_parser_engine.set_prompt_token_ids(prompt_token_ids)
@@ -126,6 +120,10 @@ class ParserEngineReasoningAdapter(ReasoningParser):
     def reasoning_end_token_ids(self) -> frozenset[int]:
         return self._parser_engine.reasoning_end_token_ids
 
+    @property
+    def implicit_reasoning_end_token_ids(self) -> frozenset[int]:
+        return self._parser_engine.implicit_reasoning_end_token_ids
+
     def adjust_request(
         self,
         request: ChatCompletionRequest | ResponsesRequest,
@@ -134,6 +132,14 @@ class ParserEngineReasoningAdapter(ReasoningParser):
 
     def has_engine_confirmed_reasoning_end(self) -> bool:
         return self._parser_engine.reasoning_ended
+
+    @property
+    def opens_reasoning_in_content(self) -> bool:
+        """Whether the grammar can open reasoning after content has started."""
+        start = self._parser_engine.parser_engine_config.transitions.get(
+            (ParserState.CONTENT, "THINK_START")
+        )
+        return start is not None and start.next_state is ParserState.REASONING
 
     def finish_streaming(self) -> DeltaMessage | None:
         with self._skip_tool_parsing():
@@ -155,10 +161,9 @@ class ParserEngineReasoningAdapter(ReasoningParser):
             self._counting_parser_engine = self._parser_engine_cls(
                 self.model_tokenizer, **self._parser_engine_kwargs
             )  # type: ignore[call-arg]
-            if self._prompt_token_ids is not None:
-                self._counting_parser_engine.set_prompt_token_ids(
-                    self._prompt_token_ids
-                )
+            self._counting_parser_engine._prompt_closes_reasoning = (
+                self._parser_engine._prompt_closes_reasoning
+            )
         self._counting_parser_engine._single_pass_parse(
             self.model_tokenizer.decode(token_ids), token_ids
         )

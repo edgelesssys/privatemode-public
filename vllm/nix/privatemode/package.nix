@@ -3,7 +3,7 @@
   lib ? pkgs.lib,
 }:
 let
-  version = "0.32.0";
+  version = "0.34.0";
   lock = builtins.fromJSON (builtins.readFile ./wheels.json);
   wheels = map (
     wheel:
@@ -87,7 +87,7 @@ rec {
     installCheckPhase = ''
       runHook preInstallCheck
       export PYTHONPATH="$out/${pkgs.python312.sitePackages}"
-      python -c 'import torch; assert torch.__version__.split("+")[0] == "2.13.0"; assert torch.version.cuda == "13.0"; print("PyTorch", torch.__version__, "CUDA", torch.version.cuda)'
+      python -c 'import torch; assert torch.__version__.split("+")[0] == "2.14.0"; assert torch.version.cuda == "13.0"; print("PyTorch", torch.__version__, "CUDA", torch.version.cuda)'
       runHook postInstallCheck
     '';
   };
@@ -113,7 +113,7 @@ rec {
     name = "vllm-${version}-cargo-deps";
     inherit src;
     cargoRoot = "rust";
-    hash = "sha256-4vcO3YoqQytvw+se2chd9tXzR9lM7P0DKIwsJVJPUaE=";
+    hash = "sha256-XCll/r1RVMbRZtb6AV3ItIE3L0ahemx0Dvzao+NbZkM=";
   };
 
   kernelSources = import ./sources.nix { inherit pkgs; };
@@ -201,7 +201,6 @@ rec {
       "-DNVCC_THREADS=1"
       "-DFETCHCONTENT_FULLY_DISCONNECTED=ON"
       "-DFETCHCONTENT_SOURCE_DIR_CUTLASS=${kernelSources.cutlass}"
-      "-DQUTLASS_SRC_DIR=${kernelSources.qutlass}"
       "-DFETCHCONTENT_SOURCE_DIR_FLASHMLA=${kernelSources.flashmla}"
       "-DFETCHCONTENT_SOURCE_DIR_DEEPSELECT=${kernelSources.deepselect}"
       "-DFETCHCONTENT_SOURCE_DIR_FLASHKDA=${kernelSources.flashkda}"
@@ -215,7 +214,7 @@ rec {
     doInstallCheck = true;
     installCheckPhase = ''
       runHook preInstallCheck
-      for extension in _C_stable_libtorch _moe_C_stable_libtorch _flashmla_C _flashmla_extension_C _deepselect_C _qutlass_C; do
+      for extension in _C_stable_libtorch _moe_C_stable_libtorch _flashmla_C _flashmla_extension_C _deepselect_C; do
         test -s "$out/vllm/$extension.abi3.so"
       done
       test -f "$out/vllm/third_party/triton_kernels/__init__.py"
@@ -316,7 +315,8 @@ rec {
         buildEnvironment
         cudaToolkit
         version
-        guestModule
+        audioDecoder
+        imageDecoder
         ;
     })
     runtimeEnvironment
@@ -324,15 +324,16 @@ rec {
     pythonSupport
     statLoggerWheel
     mediaConnectorWheel
-    guestAot
+    audioGuestAot
     audioDecoderWheel
+    imageGuestAot
+    imageDecoderWheel
     image
     ;
 
-  inherit (import ./audio-decoder.nix { inherit pkgs; })
-    guestLibs
-    guestModule
-    ;
+  audioDecoder = import ./audio-decoder.nix { inherit pkgs; };
+
+  imageDecoder = import ./image-decoder.nix { inherit pkgs; };
 
   cpuImage = import ./cpu-image.nix {
     inherit

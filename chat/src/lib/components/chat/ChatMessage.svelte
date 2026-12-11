@@ -203,6 +203,8 @@
     font-size: 0.95rem;
     line-height: 1.5;
     word-wrap: break-word;
+    /* Keeps positioned elements in rendered markdown inside the message. */
+    contain: paint;
   }
 
   .message-content :global(code)::-webkit-scrollbar {
@@ -307,6 +309,15 @@
 
   .message.user .message-content :global(a) {
     color: var(--color-accent);
+  }
+
+  .message-content :global(img) {
+    max-width: 100%;
+    height: auto;
+  }
+
+  .message-content :global(.table-wrapper) {
+    overflow-x: auto;
   }
 
   .message-content :global(table) {

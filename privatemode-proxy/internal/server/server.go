@@ -101,7 +101,6 @@ type apiForwarder interface {
 type secretManager interface {
 	LatestSecret(ctx context.Context) (secretmanager.Secret, error)
 	ForceUpdate(ctx context.Context) error
-	OfferCredential(context.Context, auth.Credential) error
 }
 
 // New sets up a new Server.
@@ -150,9 +149,8 @@ func (s *Server) Serve(ctx context.Context, lis net.Listener, tlsConfig *tls.Con
 
 // GetHandler returns an HTTP handler that routes requests to the appropriate handler.
 func (s *Server) GetHandler() http.Handler {
-	// API routes initialize deferred attestation. Unmatched routes (404/405) and readiness don't.
 	api := func(h http.HandlerFunc) http.Handler {
-		handler := s.deferredAttestationMiddleware(h)
+		var handler http.Handler = h
 		if strings.TrimSpace(s.dumpRequestsDir) != "" {
 			handler = middleware.DumpRequestAndResponse(handler, s.log, s.dumpRequestsDir)
 		}
@@ -224,19 +222,6 @@ func addRequestID(next http.Handler) http.Handler {
 		requestID := requestid.New()
 		ctx := requestid.WithContext(r.Context(), requestID)
 		next.ServeHTTP(w, r.WithContext(ctx))
-	})
-}
-
-// deferredAttestationMiddleware offers the configured API key to the secret manager,
-// initializing attestation and secret exchange on the first API request when
-// --defer-attestation is enabled.
-func (s *Server) deferredAttestationMiddleware(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if err := s.sm.OfferCredential(r.Context(), auth.APIKey(s.apiKey)); err != nil {
-			forwarder.HTTPError(w, r, http.StatusInternalServerError, "trying API key: %s", err)
-			return
-		}
-		next.ServeHTTP(w, r)
 	})
 }
 
