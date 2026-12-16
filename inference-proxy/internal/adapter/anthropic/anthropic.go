@@ -24,6 +24,7 @@ import (
 type Adapter struct {
 	*inference.Adapter
 	cacheSaltValidator          forwarder.RequestMutator
+	kvTransferParamsValidator   forwarder.RequestMutator
 	legacyCacheSaltHasher       forwarder.RequestMutator
 	mediaContentValidator       forwarder.RequestMutator
 	deprecatedImageFormatLogger forwarder.RequestMutator
@@ -39,6 +40,7 @@ func New(workloadTasks []string, secrets inference.SecretGetter, ocspStatusFile 
 	return &Adapter{
 		Adapter:                     baseAdapter,
 		cacheSaltValidator:          openai.CacheSaltValidator(log),
+		kvTransferParamsValidator:   openai.KVTransferParamsValidator(log),
 		legacyCacheSaltHasher:       inference.LegacyCacheSaltHasher(log),
 		mediaContentValidator:       anthropic.MediaContentValidator(log),
 		deprecatedImageFormatLogger: mutators.DeprecatedImageFormatLogger(log),
@@ -65,6 +67,7 @@ func (a *Adapter) forwardMessagesRequest(w http.ResponseWriter, r *http.Request)
 			mutators.StrictJSONValidator,
 			a.WatermarkEnforcer,
 			a.cacheSaltValidator,
+			a.kvTransferParamsValidator,
 			a.legacyCacheSaltHasher,
 			a.mediaContentValidator,
 			a.deprecatedImageFormatLogger,

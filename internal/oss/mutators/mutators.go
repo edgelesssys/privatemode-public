@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -46,18 +47,36 @@ func StrictJSONValidator(r *http.Request) error {
 	return nil
 }
 
-// imageDataQueries locate image payloads (base64 data or URLs) in chat messages, across the
-// OpenAI and Anthropic formats. "#" + "@flatten" collect every image, so each is counted once.
-var imageDataQueries = []string{
-	// OpenAI: content[].image_url.url (object form) or content[].image_url (string form).
-	`#.content.#.image_url.url|@flatten`,
-	`#.content.#.image_url|@flatten`,
-	// Anthropic: content[].source.data (base64) or content[].source.url.
-	`#.content.#.source.data|@flatten`,
-	`#.content.#.source.url|@flatten`,
-	// Anthropic tool results nest media one level deeper: content[].content[].source.{data,url}.
-	`#.content.#.content.#.source.data|@flatten|@flatten`,
-	`#.content.#.content.#.source.url|@flatten|@flatten`,
+// forEachImage calls fn with every image payload field (base64 data or URL) in a chat messages
+// array, across the OpenAI and Anthropic formats. fn is also called for absent fields (Exists()
+// is false) and for values of any type. For present fields in well-formed JSON, each result's
+// Index is its offset in messages.
+func forEachImage(messages string, fn func(gjson.Result)) {
+	visitSource := func(part gjson.Result) {
+		fn(part.Get("source.data"))
+		fn(part.Get("source.url"))
+	}
+	forEachArrayElem(gjson.Parse(messages), func(msg gjson.Result) {
+		forEachArrayElem(msg.Get("content"), func(part gjson.Result) {
+			// OpenAI: content[].image_url.url (object form) or content[].image_url (string form).
+			fn(part.Get("image_url.url"))
+			fn(part.Get("image_url"))
+			// Anthropic: content[].source.data (base64) or content[].source.url.
+			visitSource(part)
+			// Anthropic tool results nest media one level deeper: content[].content[].source.
+			forEachArrayElem(part.Get("content"), visitSource)
+		})
+	})
+}
+
+func forEachArrayElem(arr gjson.Result, fn func(gjson.Result)) {
+	if !arr.IsArray() {
+		return
+	}
+	arr.ForEach(func(_, elem gjson.Result) bool {
+		fn(elem)
+		return true
+	})
 }
 
 // ShardKeyInjector returns a [forwarder.RequestMutator] that injects the estimated
@@ -86,7 +105,7 @@ func ShardKeyInjector(defaultCacheSalt string) forwarder.RequestMutator {
 
 		// If there is no cache salt, we use default sharding without a shard key.
 		if cacheSalt != "" {
-			shardKey, err := generateShardKey(cacheSalt, shardContent(bodyBytes))
+			shardKey, err := generateShardKey(cacheSalt, readShardContent(bodyBytes).build())
 			if err != nil {
 				return forwarder.NewError("generating shard key", err, http.StatusRequestEntityTooLarge)
 			}
@@ -123,7 +142,7 @@ func EstimateContentTokens(httpBody []byte, endpoint, modelName string) (int64, 
 	case "/v1/embeddings":
 		return estimateEmbeddingTokens(httpBody), nil
 	case "/v1/chat/completions", "/v1/completions", "/v1/messages":
-		return int64(len(shardContent(httpBody))) / constants.ShardKeyCharsPerToken, nil
+		return int64(readShardContent(httpBody).len()) / constants.ShardKeyCharsPerToken, nil
 	case "/unstructured", "/unstructured/general/v0/general", "/general/v0/general":
 		// The API gateway strips /unstructured before forwarding to the inference proxy.
 		return 0, nil
@@ -160,23 +179,40 @@ func EstimateAudioDuration(audioTokens int64, modelName string) int64 {
 	return max(0, (audioTokens-model.TokenOverheadVoxtral)/model.TokensPerAudioSecondVoxtral)
 }
 
-// shardContent assembles the request content used for shard key generation and token
-// estimation. Image payloads are replaced by a hash sized to the image's embedding so the
-// resulting length reflects the number of tokens the model actually sees (see [replaceImages]).
-func shardContent(httpBody []byte) string {
-	// /chat/completions
-	tools := gjson.GetBytes(httpBody, "tools").String()
-	messages := gjson.GetBytes(httpBody, "messages").String()
+// shardContent is the request content used for shard key generation and token estimation.
+// Image payloads count as a hash sized to the image's embedding, so the length reflects the
+// number of tokens the model actually sees.
+type shardContent struct {
+	systemPrompt string // /v1/messages sends the system prompt as its own field
+	tools        string // /chat/completions
+	messages     string // /chat/completions
+	prompt       string // /completions
+	suffix       string // /completions
+	images       []imageSpan
+}
 
-	// /completions
-	prompt := gjson.GetBytes(httpBody, "prompt").String()
-	suffix := gjson.GetBytes(httpBody, "suffix").String()
+func readShardContent(httpBody []byte) shardContent {
+	c := shardContent{
+		systemPrompt: gjson.GetBytes(httpBody, "system").String(),
+		tools:        gjson.GetBytes(httpBody, "tools").String(),
+		messages:     gjson.GetBytes(httpBody, "messages").String(),
+		prompt:       gjson.GetBytes(httpBody, "prompt").String(),
+		suffix:       gjson.GetBytes(httpBody, "suffix").String(),
+	}
+	c.images = findImages(c.messages)
+	return c
+}
 
-	// /v1/messages sends the system prompt as its own field
-	systemPrompt := gjson.GetBytes(httpBody, "system").String()
+// len returns len(c.build()) without building the content.
+func (c shardContent) len() int {
+	n := len(c.systemPrompt) + len(c.tools) + len(c.messages) + len(c.prompt) + len(c.suffix)
+	for _, img := range c.images {
+		n += placeholderLen + 2 - (img.end - img.start)
+	}
+	return n
+}
 
-	messages = replaceImages(messages)
-
+func (c shardContent) build() string {
 	// NOTE: The order is important and must match the chat template of the model.
 	// For many models, tools are defined first, whithin or after the system message.
 	// This is the case for Llama and DeepSeek. Gemma does not have tools right now.
@@ -186,35 +222,65 @@ func shardContent(httpBody []byte) string {
 	// model-specific shard key to avoid cache misses due to changing tools.
 	// Potentially, we may also adjust the chat template for such models but this
 	// could have a performance impact.
-	return systemPrompt + tools + messages + prompt + suffix
+	var b strings.Builder
+	b.Grow(c.len())
+	b.WriteString(c.systemPrompt)
+	b.WriteString(c.tools)
+	writeWithPlaceholders(&b, c.messages, c.images)
+	b.WriteString(c.prompt)
+	b.WriteString(c.suffix)
+	return b.String()
 }
 
-// replaceImages swaps every image payload in messages for a fixed-size placeholder (see
-// [imagePlaceholder]); payloads are located via [imageDataQueries].
-//
-// We match on the raw JSON token ([gjson.Result.Raw], quoted and still-escaped), not the
-// decoded value, so the replace is exact whatever the escaping (quotes/backslashes in a URL)
-// and even malformed data stays bounded to one embedding. The decoded value only feeds the hash.
-func replaceImages(messages string) string {
-	seen := make(map[string]struct{})
-	for _, query := range imageDataQueries {
-		gjson.Get(messages, query).ForEach(func(_, res gjson.Result) bool {
-			// Skip empty values: an empty image string has res.Raw == `""`, and replacing
-			// that would rewrite every empty string in messages (e.g. an empty text part).
-			if res.Type != gjson.String || res.Str == "" {
-				return true
-			}
-			if _, ok := seen[res.Raw]; ok {
-				return true
-			}
-			seen[res.Raw] = struct{}{}
-			// res.Raw is quoted; keep quotes around the placeholder so messages stays well-formed.
-			messages = strings.ReplaceAll(messages, res.Raw, `"`+imagePlaceholder(res.String())+`"`)
-			return true
-		})
-	}
-	return messages
+// imageSpan is the byte range of an image payload's raw JSON token in messages.
+type imageSpan struct {
+	start int
+	end   int
 }
+
+// findImages returns the non-empty string image payloads in messages, sorted and non-overlapping.
+func findImages(messages string) []imageSpan {
+	var images []imageSpan
+	forEachImage(messages, func(res gjson.Result) {
+		if res.Type != gjson.String || res.Str == "" {
+			return
+		}
+		images = append(images, imageSpan{res.Index, res.Index + len(res.Raw)})
+	})
+	slices.SortFunc(images, func(a, b imageSpan) int { return a.start - b.start })
+	// Drop every image that starts before the previously kept one ends. Different paths can tokenise
+	// malformed JSON differently and return overlapping tokens.
+	end := 0
+	return slices.DeleteFunc(images, func(img imageSpan) bool {
+		if img.start < end {
+			return true
+		}
+		end = img.end
+		return false
+	})
+}
+
+// writeWithPlaceholders writes messages to b with each image replaced by its quoted
+// [imagePlaceholder].
+//
+// It replaces the raw JSON token (quoted and still-escaped), not the decoded value, so even
+// malformed data stays bounded to one embedding. The decoded value only feeds the hash. The
+// quotes stay around the placeholder so messages stays well-formed.
+func writeWithPlaceholders(b *strings.Builder, messages string, images []imageSpan) {
+	prev := 0
+	for _, img := range images {
+		b.WriteString(messages[prev:img.start])
+		b.WriteByte('"')
+		b.WriteString(imagePlaceholder(gjson.Parse(messages[img.start:img.end]).Str))
+		b.WriteByte('"')
+		prev = img.end
+	}
+	b.WriteString(messages[prev:])
+}
+
+// placeholderLen is the length of an [imagePlaceholder]. Shard content is char-based, so tokens
+// are scaled to chars.
+const placeholderLen = constants.ImageEmbeddingTokens * constants.ShardKeyCharsPerToken
 
 // imagePlaceholder returns the image's sha256 hash repeated to fill one embedding's worth of
 // content ([constants.ImageEmbeddingTokens] tokens). Content-derived, so the shard key stays
@@ -222,10 +288,7 @@ func replaceImages(messages string) string {
 func imagePlaceholder(data string) string {
 	sum := sha256.Sum256([]byte(data))
 	hash := hex.EncodeToString(sum[:])
-
-	// Shard content is char-based, so scale tokens to chars.
-	size := constants.ImageEmbeddingTokens * constants.ShardKeyCharsPerToken
-	return strings.Repeat(hash, size/len(hash)+1)[:size]
+	return strings.Repeat(hash, placeholderLen/len(hash)+1)[:placeholderLen]
 }
 
 // ModelHeaderInjector returns a [forwarder.RequestMutator] that

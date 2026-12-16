@@ -264,6 +264,7 @@ type DefaultRequestMutators struct {
 	AudioStreamUsageReportingInjector forwarder.RequestMutator // AudioStreamUsageReportingInjector ensures vLLM includes usage stats in streaming audio responses.
 	CacheSaltInjector                 forwarder.RequestMutator // CacheSaltInjector ensures a vLLM prompt cache salt is set.
 	CacheSaltValidator                forwarder.RequestMutator // CacheSaltValidator validates the vLLM prompt cache set.
+	KVTransferParamsValidator         forwarder.RequestMutator // KVTransferParamsValidator rejects requests that set vLLM's kv_transfer_params.
 	MediaContentValidator             forwarder.RequestMutator // MediaContentValidator enforces the policy on media content blocks in the request.
 	StreamUsageReportingInjector      forwarder.RequestMutator // StreamUsageReportingInjector ensures vLLM includes usage stats in streaming completion responses.
 }
@@ -274,6 +275,7 @@ func GetDefaultRequestMutators(cacheSaltGenerator CacheSaltGenerator, log *slog.
 		AudioStreamUsageReportingInjector: AudioStreamUsageReportingInjector(log),
 		CacheSaltInjector:                 CacheSaltInjector(cacheSaltGenerator, log),
 		CacheSaltValidator:                CacheSaltValidator(log),
+		KVTransferParamsValidator:         KVTransferParamsValidator(log),
 		MediaContentValidator:             MediaContentValidator(log),
 		StreamUsageReportingInjector:      StreamUsageReportingInjector(log),
 	}
@@ -321,6 +323,20 @@ func CacheSaltValidator(log *slog.Logger) forwarder.RequestMutator {
 	}
 
 	return forwarder.WithRequestMutation(validateSalt, log)
+}
+
+// KVTransferParamsValidator creates a [forwarder.RequestMutator] that rejects kv_transfer_params,
+// vLLM's control field for disaggregated serving. It lets clients set the reported cached prompt
+// tokens and replace the rendered prompt. Run it after [mutators.StrictJSONValidator].
+func KVTransferParamsValidator(log *slog.Logger) forwarder.RequestMutator {
+	validate := func(httpBody string) (mutatedRequest string, err error) {
+		if v := gjson.Get(httpBody, "kv_transfer_params"); v.Exists() && v.Type != gjson.Null {
+			return "", forwarder.NewError("validating request", errors.New("kv_transfer_params is not supported"), http.StatusBadRequest)
+		}
+		return httpBody, nil
+	}
+
+	return forwarder.WithRequestMutation(validate, log)
 }
 
 // MediaContentValidator creates a [forwarder.RequestMutator] that enforces policy on media

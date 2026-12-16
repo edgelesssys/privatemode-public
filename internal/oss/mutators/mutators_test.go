@@ -272,7 +272,7 @@ func runInjector(t *testing.T, body string) *http.Request {
 // wantTokens returns the token count for a body whose only shard content is its messages
 // array, with each image swapped for a one-embedding placeholder. The placeholder keeps the
 // surrounding quotes, so messages length changes by placeholderLen + 2 - len(rawToken) per
-// image, where rawToken is the JSON-encoded value (matching what replaceImages substitutes,
+// image, where rawToken is the JSON-encoded value (matching what writeWithPlaceholders substitutes,
 // including any escaping). Result is divided into tokens.
 func wantTokens(t *testing.T, body string, images ...string) int {
 	t.Helper()
@@ -321,8 +321,6 @@ func TestShardKeyInjectorImages(t *testing.T) {
 			images: []string{img1, img2, img3}, wantShardKey: true,
 		},
 		"the same image twice counts as two embeddings": {
-			// The seen-map only avoids a redundant replace pass; ReplaceAll already swaps both
-			// occurrences, so a repeated image must still count as two embeddings.
 			body: makeBody(t, "salt", []part{
 				{Type: "image_url", ImageURL: map[string]any{"url": img1}},
 				{Type: "image_url", ImageURL: map[string]any{"url": img1}},
@@ -414,6 +412,36 @@ func TestShardKeyInjectorImageContent(t *testing.T) {
 	assert.NotEqual(keyA, keyB, "different images must yield different shard keys")
 }
 
+func TestShardKeyInjectorGolden(t *testing.T) {
+	text := func(s string) string { return strings.Repeat(s, 100) }
+	for name, tc := range map[string]struct {
+		body    string
+		wantKey string
+	}{
+		"chat completions": {
+			body: `{"cache_salt":"salt","messages":[{"role":"user","content":[` +
+				`{"type":"image_url","image_url":{"url":"data:image/png;base64,aW1n"}},` +
+				`{"type":"text","text":"` + text("m") + `"}]}],"tools":[{"name":"` + text("t") + `"}]}`,
+			wantKey: "63479ad69a090b25-qtYQq5cZdZM+AZDuaQebfu5T4O68RHTwgUMKOCqcPrScCnwY/Jh2C1Q2CrvXkvxqJ2Dy9LcamEib4yPKRa4klz8Y",
+		},
+		"messages": {
+			body: `{"cache_salt":"salt","messages":[{"role":"user","content":[` +
+				`{"type":"image","source":{"type":"base64","data":"aW1n"}},` +
+				`{"type":"text","text":"` + text("m") + `"}]}],"tools":[{"name":"` + text("t") + `"}],` +
+				`"system":"` + text("s") + `"}`,
+			wantKey: "63479ad69a090b25-OyW9qFozY7k/8zVk3YRYT01EuHuJH6T3f3PihdGZxAj9kfuAtXfkspBHloCEDQG1tkHkxeV5ySS0I5byhf3jDNrP",
+		},
+		"completions": {
+			body:    `{"cache_salt":"salt","suffix":"` + text("s") + `","prompt":"` + text("p") + `"}`,
+			wantKey: "63479ad69a090b25-kbO",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			assert.Equal(t, tc.wantKey, runInjector(t, tc.body).Header.Get(constants.PrivatemodeShardKeyHeader))
+		})
+	}
+}
+
 func TestImagePlaceholder(t *testing.T) {
 	assert := assert.New(t)
 
@@ -442,4 +470,138 @@ func BenchmarkGenerateShardKey_1M(b *testing.B) {
 
 	// 1 Mio tokens take about 2.5ms on a Mac M2 and ~20ms in CI; enforce <50ms per op.
 	assert.Less(b, avg, 50*time.Millisecond, "shard key generation too slow")
+}
+
+func TestShardContentLen(t *testing.T) {
+	img1, img2 := imageDataURL(t, 64), imageDataURL(t, 64)
+	for name, tc := range map[string]struct {
+		body    string
+		wantLen int
+	}{
+		"no messages": {
+			wantLen: 12,
+			body:    `{"prompt":"abc","suffix":"de","system":"sys","tools":[{}]}`,
+		},
+		"string content": {
+			wantLen: 35,
+			body:    `{"messages":[{"role":"user","content":"hello"}]}`,
+		},
+		"all formats": {
+			wantLen: 98586,
+			body: `{"system":"s","messages":[{"content":[` +
+				`{"type":"image_url","image_url":{"url":"` + img1 + `"}},` +
+				`{"type":"image_url","image_url":"` + img2 + `"},` +
+				`{"type":"image","source":{"type":"base64","data":"` + img1 + `x"}},` +
+				`{"type":"image","source":{"type":"url","url":"` + img2 + `x"}},` +
+				`{"type":"tool_result","content":[` +
+				`{"type":"image","source":{"data":"` + img1 + `y","url":"` + img2 + `y"}}]}` +
+				`]}]}`,
+		},
+		"url before data": {
+			wantLen: 32815,
+			body:    `{"messages":[{"content":[{"source":{"url":"` + img1 + `","data":"` + img2 + `"}}]}]}`,
+		},
+		"tool result before source": {
+			wantLen: 32841,
+			body: `{"messages":[{"content":[{"content":[{"source":{"data":"` + img1 + `"}}],` +
+				`"source":{"data":"` + img2 + `"}}]}]}`,
+		},
+		"repeated image": {
+			wantLen: 49240,
+			body: `{"messages":[{"content":[{"image_url":"` + img1 + `"},{"image_url":"` + img1 + `"}]},` +
+				`{"content":[{"image_url":{"url":"` + img1 + `"}}]}]}`,
+		},
+		"empty and non-string images": {
+			wantLen: 241,
+			body: `{"messages":[{"content":[{"type":"text","text":""},{"image_url":""},` +
+				`{"image_url":{"url":5}},{"source":{"data":null}},{"source":{"url":["` + img1 +
+				`"]}}]}]}`,
+		},
+		"escaped image": {
+			wantLen: 16416,
+			body:    `{"messages":[{"content":[{"image_url":"a\"b\\c\ndé"}]}]}`,
+		},
+		"messages as JSON string": {
+			wantLen: 16416,
+			body:    `{"messages":"[{\"content\":[{\"image_url\":\"` + img1 + `\"}]}]"}`,
+		},
+		"messages object": {
+			wantLen: 146,
+			body:    `{"messages":{"a":{"content":[{"image_url":"` + img1 + `"}]}}}`,
+		},
+		"content object": {
+			wantLen: 146,
+			body:    `{"messages":[{"content":{"a":{"image_url":"` + img1 + `"}}}]}`,
+		},
+		"nested content object": {
+			wantLen: 166,
+			body:    `{"messages":[{"content":[{"content":{"a":{"source":{"data":"` + img1 + `"}}}}]}]}`,
+		},
+		"non-object parts": {
+			wantLen: 170,
+			body: `{"messages":[1,"x",[{"content":[{"image_url":"` + img1 +
+				`"}]}],{"content":[2,[3]]}]}`,
+		},
+		"other media": {
+			wantLen: 647,
+			body: `{"messages":[{"content":[{"type":"video_url","video_url":{"url":"` + img1 + `"}},` +
+				`{"type":"audio_url","audio_url":{"url":"` + img1 + `"}},` +
+				`{"type":"input_audio","input_audio":{"data":"` + img2 + `","format":"wav"}},` +
+				`{"type":"file","file":{"file_data":"` + img2 + `"}}]}]}`,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			content := readShardContent([]byte(tc.body))
+			assert.Equal(t, tc.wantLen, content.len())
+			assert.Len(t, content.build(), tc.wantLen)
+		})
+	}
+}
+
+func TestShardContentReplacesOnlyImagePositions(t *testing.T) {
+	body := []byte(`{"messages":[{"content":[{"text":"x"},{"image_url":"text"}]}]}`)
+	want := `[{"content":[{"text":"x"},{"image_url":"` + imagePlaceholder("text") + `"}]}]`
+	assert.Equal(t, want, readShardContent(body).build())
+	assert.Equal(t, len(want), readShardContent(body).len())
+}
+
+func TestShardContentReplacesTwoImages(t *testing.T) {
+	body := []byte(`{"messages":[{"content":[{"image_url":"a"},{"text":"t"},{"image_url":"b"}]}]}`)
+	want := `[{"content":[{"image_url":"` + imagePlaceholder("a") + `"},{"text":"t"},` +
+		`{"image_url":"` + imagePlaceholder("b") + `"}]}]`
+	assert.Equal(t, want, readShardContent(body).build())
+}
+
+// The estimate stays linear in the number of images.
+func TestShardContentLenManyImages(t *testing.T) {
+	const n = 50_000
+	var b strings.Builder
+	b.WriteString(`{"messages":[{"content":[`)
+	for i := range n {
+		if i > 0 {
+			b.WriteString(",")
+		}
+		fmt.Fprintf(&b, `{"image_url":"%d"}`, i)
+	}
+	b.WriteString(`]}]}`)
+	body := []byte(b.String())
+
+	messagesLen := len(gjson.GetBytes(body, "messages").Raw)
+	imageRawLen := 0
+	for i := range n {
+		imageRawLen += len(strconv.Itoa(i)) + 2
+	}
+	allocs := testing.AllocsPerRun(1, func() {
+		assert.Equal(t, messagesLen-imageRawLen+n*(constants.ImageEmbeddingTokens*constants.ShardKeyCharsPerToken+2),
+			readShardContent(body).len())
+	})
+	assert.Less(t, allocs, float64(n))
+}
+
+// Image paths can return overlapping tokens in malformed JSON. Only one of them is replaced.
+func TestShardContentOverlappingImages(t *testing.T) {
+	part := `{"image_url":{)"source":{"z":0"}")"a":0,"b"source":{"data"url":"WWW"}}}`
+	content := readShardContent([]byte(`{"messages":[{"role":"user","content":[` + part + `]}]}`))
+	assert.Len(t, content.images, 1)
+	assert.Len(t, content.build(), content.len())
 }

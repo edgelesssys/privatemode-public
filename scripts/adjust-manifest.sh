@@ -12,7 +12,7 @@ yq eval -i '(.ReferenceValues | select(.snp != null) | .snp[] | select(.ProductN
   .MinimumTCB.BootloaderVersion = 12 |
   .MinimumTCB.TEEVersion = 0 |
   .MinimumTCB.SNPVersion = 30 |
-  .MinimumTCB.MicrocodeVersion = 88 |
+  .MinimumTCB.MicrocodeVersion = 91 |
   .MinimumMitigationVector = 1023 |
   .PlatformInfo = { "SMTEnabled":false, "ECCEnabled":true, "AliasCheckComplete":true } |
   .AllowedChipIDs = [
@@ -27,8 +27,11 @@ yq eval -i '(.ReferenceValues | select(.snp != null) | .snp[] | select(.ProductN
 
 if yq -e .ReferenceValues.tdx "$manifest" &>/dev/null; then
   yq eval -i '.ReferenceValues.tdx[].MinTCBEvaluationDataNumber=21' "$manifest"
-  yq eval -i '.ReferenceValues.tdx[].MrSeam="ab62561a173acbd18ee50ff37750db44184c6cf5e886df74247cc575e163b04c34b9e18374757c235affa614d4127f6b"' "$manifest"
-  yq eval -i '.ReferenceValues.tdx[].AllowedPIIDs=["0c47f6f7587ddb0cfbb0fed9e4537ea7", "6454aa54f4f7490d2b946b6a3c20742c", "8aa932ac20e69d905aa0a5deb1666ab7"]' "$manifest"
+  yq eval -i '.ReferenceValues.tdx[1]=.ReferenceValues.tdx[0]' "$manifest"
+  yq eval -i '.ReferenceValues.tdx[0].MrSeam="ab62561a173acbd18ee50ff37750db44184c6cf5e886df74247cc575e163b04c34b9e18374757c235affa614d4127f6b"' "$manifest"
+  yq eval -i '.ReferenceValues.tdx[0].AllowedPIIDs=["0c47f6f7587ddb0cfbb0fed9e4537ea7", "6454aa54f4f7490d2b946b6a3c20742c", "8aa932ac20e69d905aa0a5deb1666ab7"]' "$manifest"
+  yq eval -i '.ReferenceValues.tdx[1].MrSeam="eddfa0c1750b39ba6c9b039c579a5039baea307f8290fc5e3636d70e6001749dc95a368b9d8a9c50c84d1c22b5642d3c"' "$manifest"
+  yq eval -i '.ReferenceValues.tdx[1].AllowedPIIDs=["a524f8dfc71f20037064ff88d5a9528f"]' "$manifest"
 fi
 
 ### Policies

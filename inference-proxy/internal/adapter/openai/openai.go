@@ -211,6 +211,7 @@ func (a *Adapter) forwardChatCompletionsRequest(w http.ResponseWriter, r *http.R
 			mutators.StrictJSONValidator,
 			a.WatermarkEnforcer,
 			a.mutators.CacheSaltValidator,
+			a.mutators.KVTransferParamsValidator,
 			a.legacyCacheSaltHasher,
 			a.mutators.MediaContentValidator,
 			a.deprecatedImageFormatLogger,

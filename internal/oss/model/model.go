@@ -69,8 +69,10 @@ var modelMap = map[string]string{
 	GLM52:                   GLM53,
 	"glm-flash-latest":      GLM53Flash,
 	"deepseek-flash-latest": DeepSeekV41Flash,
-	"whisper-large-v3":      OpenAIWhisperLargeV3,
-	"gpt-oss-120b":          OpenAIGPTOSS120B,
+	// The checkpoint DeepSeekV41Flash serves now. Pinned checkpoint names are removed when it changes.
+	"deepseek-v4.1-flash-1214": DeepSeekV41Flash,
+	"whisper-large-v3":         OpenAIWhisperLargeV3,
+	"gpt-oss-120b":             OpenAIGPTOSS120B,
 }
 
 // Aliases returns the sorted alias names for filtering canonical model queries.

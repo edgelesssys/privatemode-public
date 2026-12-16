@@ -58,6 +58,9 @@ const (
 	// StatsFeedServerPort is the port on which the inference-proxy receives the vLLM stat-logger
 	// feed by default.
 	StatsFeedServerPort = "8285"
+	// RestartServerPort is the port on which the inference-proxy accepts restart requests for its
+	// workload by default.
+	RestartServerPort = "8385"
 	// SecretServiceHealthPort is the port on which the Secret Service Health Server listens for health probes.
 	SecretServiceHealthPort = "8080"
 	// SecretServiceUserPort is the port on which the Secret Service listens on for client connection.

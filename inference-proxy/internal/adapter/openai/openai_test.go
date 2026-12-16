@@ -369,6 +369,15 @@ func TestForwardChatCompletionsRequest(t *testing.T) {
 				assert.Contains(responseRecorder.Body.String(), mutators.ErrRemoteResourceURL.Error())
 			},
 		},
+		"kv_transfer_params rejected": {
+			clientRequest: `{"model":"` + defaultModel + `","messages":[{"role":"user","content":"Hi"}],` +
+				`"cache_salt":"` + strings.Repeat("a", 32) + `",` +
+				`"kv_transfer_params":{"do_remote_prefill":true,"remote_prefill_cached_tokens":7}}`,
+			validateResponse: func(assert *assert.Assertions, responseRecorder *httptest.ResponseRecorder) {
+				assert.Equal(http.StatusBadRequest, responseRecorder.Code)
+				assert.Contains(responseRecorder.Body.String(), "kv_transfer_params is not supported")
+			},
+		},
 		"duplicate key rejected": {
 			clientRequest: `{"model":"` + defaultModel + `","messages":[{"role":"user","content":"Hi"}],` +
 				`"cache_salt":"` + strings.Repeat("a", 32) + `","stream":true,` +
@@ -491,9 +500,10 @@ func TestModelsEndpointExcludedFromOCSP(t *testing.T) {
 			OCSPStatus:    []ocsp.StatusInfo{{GPU: ocsp.StatusUnknown, VBIOS: ocsp.StatusGood, Driver: ocsp.StatusGood}},
 		},
 		mutators: openai.DefaultRequestMutators{
-			CacheSaltInjector:     stubRequestMutator,
-			CacheSaltValidator:    stubRequestMutator,
-			MediaContentValidator: stubRequestMutator,
+			CacheSaltInjector:         stubRequestMutator,
+			CacheSaltValidator:        stubRequestMutator,
+			KVTransferParamsValidator: stubRequestMutator,
+			MediaContentValidator:     stubRequestMutator,
 		},
 	}
 

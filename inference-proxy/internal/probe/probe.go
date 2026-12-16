@@ -45,6 +45,8 @@ type workloadState struct {
 	lastProgressAt time.Time
 	// lastErr is the last probe error, or nil if successful.
 	lastErr error
+	// restartGeneration is the generation that must restart after a drain, or empty if none.
+	restartGeneration string
 }
 
 // Prober runs inference probes against the workload in a background loop.
@@ -115,6 +117,13 @@ func (p *Prober) CheckLiveness(ctx context.Context) error {
 
 	p.logRefreshGenerationErrorWithLock(ctx, genErr)
 
+	if p.workload.restartGeneration != "" {
+		if p.workload.generation == p.workload.restartGeneration {
+			return errors.New("workload was drained, waiting for kubelet to restart")
+		}
+		p.workload.restartGeneration = ""
+	}
+
 	timeout := timeoutReachable
 	if !p.workload.reachable {
 		timeout = timeoutUnreachable
@@ -123,6 +132,25 @@ func (p *Prober) CheckLiveness(ctx context.Context) error {
 		return nil
 	}
 	return p.reportNotAliveWithLock(ctx, timeout)
+}
+
+// Generation returns the workload's current start generation, read from its start marker.
+func (p *Prober) Generation(ctx context.Context) (string, error) {
+	if err := p.refreshGeneration(ctx); err != nil {
+		return "", err
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.workload.generation, nil
+}
+
+// RestartAfterDrain fails [*Prober.CheckLiveness] until the workload's generation advances past
+// generation, so that the kubelet restarts the drained workload container.
+func (p *Prober) RestartAfterDrain(ctx context.Context, generation string) {
+	p.log.InfoContext(ctx, "Failing workload liveness for restart", "workloadGeneration", generation)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.workload.restartGeneration = generation
 }
 
 // reportNotAliveWithLock builds a message why the workload is not alive, which is logged and

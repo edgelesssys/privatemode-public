@@ -249,6 +249,28 @@ func TestBecomingReachableRenewsTimeout(t *testing.T) {
 	require.Error(t, p.CheckLiveness(context.Background()))
 }
 
+// TestRestartAfterDrain covers a drained workload: its liveness fails,
+// until the restarted container advances the generation.
+func TestRestartAfterDrain(t *testing.T) {
+	generation := "gen-1"
+	p := newTestProber(proberState{
+		client: fakeHTTPClient{status: http.StatusOK},
+		marker: func() ([]byte, error) { return []byte(generation), nil },
+	})
+
+	gen, err := p.Generation(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, "gen-1", gen)
+	require.NoError(t, p.CheckLiveness(context.Background()))
+
+	p.RestartAfterDrain(context.Background(), gen)
+	require.Error(t, p.CheckLiveness(context.Background()))
+	require.Error(t, p.CheckLiveness(context.Background()))
+
+	generation = "gen-2"
+	require.NoError(t, p.CheckLiveness(context.Background()))
+}
+
 type proberState struct {
 	reachabilityURL string
 	client          httpClient

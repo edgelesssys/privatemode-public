@@ -3,12 +3,14 @@ package metrics
 import (
 	"context"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
 
+	"github.com/edgelesssys/continuum/inference-proxy/internal/restart"
 	dto "github.com/prometheus/client_model/go"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -118,7 +120,7 @@ func TestServer(t *testing.T) {
 			assert := assert.New(t)
 			require := require.New(t)
 
-			server := NewServer(tc.workloadMetricsURL, tc.workloadReadyURL, tc.prober, tc.serverReady, nil)
+			server := NewServer(tc.workloadMetricsURL, tc.workloadReadyURL, tc.prober, restart.New(nil, "", slog.Default()), tc.serverReady, nil)
 			server.httpClient = tc.httpClient
 			server.metricsGatherer = stubGatherer{metrics: tc.metrics}
 

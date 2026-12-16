@@ -1,6 +1,7 @@
 {
   "maxCharacters": 1000,
   "models": {
+    "deepseek-flash-latest": "DeepSeek-V4.1-Flash",
     "glm-flash-latest": "GLM-5.3-Flash",
     "glm-latest": "GLM-5.3",
     "openai/gpt-oss-120b": "gpt-oss-120b"

@@ -164,6 +164,7 @@ export const en = {
   'model.glmSubtitle': 'Our largest model for your most ambitious tasks',
   'model.glmFlashSubtitle':
     'A fast model that combines strong all-round capabilities with vision',
+  'model.deepseekFlashSubtitle': 'A fast model from DeepSeek with vision',
   'error.authSuffix': 'Your API key may be invalid or expired.',
   'error.updateApiKey': 'Update your API key',
   'error.readImage': 'Failed to read image: {name}.',

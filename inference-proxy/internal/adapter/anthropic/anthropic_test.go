@@ -124,6 +124,15 @@ func TestForwardMessagesRequest(t *testing.T) {
 				assert.Equal(http.StatusOK, responseRecorder.Code)
 			},
 		},
+		"kv_transfer_params rejected": {
+			clientRequest: `{"model":"` + defaultModel + `","max_tokens":1024,"cache_salt":"` + testCacheSalt + `",` +
+				`"messages":[{"role":"user","content":"Hi"}],` +
+				`"kv_transfer_params":{"do_remote_prefill":true,"remote_prefill_cached_tokens":7}}`,
+			validateResponse: func(assert *assert.Assertions, responseRecorder *httptest.ResponseRecorder) {
+				assert.Equal(http.StatusBadRequest, responseRecorder.Code)
+				assert.Contains(responseRecorder.Body.String(), "kv_transfer_params is not supported")
+			},
+		},
 		"duplicate key rejected": {
 			clientRequest: `{"model":"` + defaultModel + `","max_tokens":1024,"cache_salt":"` + testCacheSalt + `",` +
 				`"messages":[{"role":"user","content":[{"type":"image","source":{"type":"url",` +

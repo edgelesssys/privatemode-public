@@ -17,6 +17,7 @@ import (
 	"github.com/edgelesssys/continuum/inference-proxy/internal/etcd"
 	"github.com/edgelesssys/continuum/inference-proxy/internal/metrics"
 	"github.com/edgelesssys/continuum/inference-proxy/internal/probe"
+	"github.com/edgelesssys/continuum/inference-proxy/internal/restart"
 	"github.com/edgelesssys/continuum/inference-proxy/internal/server"
 	"github.com/edgelesssys/continuum/inference-proxy/internal/statsfeed"
 	"github.com/edgelesssys/continuum/inference-proxy/internal/traceforward"
@@ -53,6 +54,7 @@ func newRootCmd() *cobra.Command {
 	cmd.Flags().StringVar(&cfg.listenPort, "listen-port", constants.InferenceProxyServerPort, "port the proxy server is listening on")
 	cmd.Flags().StringVar(&cfg.metricsPort, "metrics-port", constants.MetricsServerPort, "port the metrics server is listening on")
 	cmd.Flags().StringVar(&cfg.statsFeedPort, "stats-feed-port", constants.StatsFeedServerPort, "port the vLLM stats feed receiver is listening on")
+	cmd.Flags().StringVar(&cfg.restartPort, "restart-port", constants.RestartServerPort, "port the workload restart server is listening on")
 	cmd.Flags().StringVar(&cfg.workloadPort, "workload-port", constants.WorkloadDefaultPort, "port the workload is listening on")
 	cmd.Flags().StringSliceVar(&cfg.adapterTypes, "adapter-type", []string{"openai"}, "type of adapter to use (can be specified multiple times or comma-separated)")
 	cmd.Flags().StringVar(&cfg.workloadAddress, "workload-address", "", "host name or IP the workload can be reached at over TCP")
@@ -98,6 +100,7 @@ type runConfig struct {
 	listenPort              string
 	metricsPort             string
 	statsFeedPort           string
+	restartPort             string
 	workloadPort            string
 	adapterTypes            []string
 	workloadAddress         string
@@ -202,8 +205,9 @@ func run(ctx context.Context, cfg runConfig, log *slog.Logger) error {
 	}
 
 	prober := probe.New(workloadBaseURL, cfg.workloadReachabilityURL, cfg.workloadStartMarker, cfg.workloadModel, tasks, log)
+	restarter := restart.New(prober, cfg.workloadMetricsURL, log.With("component", "restart"))
 
-	metricsServer := metrics.NewServer(cfg.workloadMetricsURL, cfg.workloadReadyURL, prober, etcdWatcher.Ready, log)
+	metricsServer := metrics.NewServer(cfg.workloadMetricsURL, cfg.workloadReadyURL, prober, restarter, etcdWatcher.Ready, log)
 
 	wg.Go(func() error {
 		log.InfoContext(ctx, "Starting workload probe loop")
@@ -219,6 +223,18 @@ func run(ctx context.Context, cfg runConfig, log *slog.Logger) error {
 		}
 		if err := metricsServer.Serve(ctx, listener); err != nil {
 			return fmt.Errorf("serving metrics server: %w", err)
+		}
+		return nil
+	})
+
+	wg.Go(func() error {
+		log.InfoContext(ctx, "Starting restart server", "port", cfg.restartPort)
+		listener, err := net.Listen("tcp", net.JoinHostPort("0.0.0.0", cfg.restartPort))
+		if err != nil {
+			return fmt.Errorf("listening: %w", err)
+		}
+		if err := restarter.Serve(ctx, listener, mtlsIdentity); err != nil {
+			return fmt.Errorf("serving restart server: %w", err)
 		}
 		return nil
 	})

@@ -53,18 +53,15 @@ func DeprecatedImageFormatLogger(log *slog.Logger) forwarder.RequestMutator {
 		}
 
 		var formats []string
-		for _, query := range imageDataQueries {
-			gjson.Get(messages, query).ForEach(func(_, res gjson.Result) bool {
-				if res.Type != gjson.String {
-					return true
-				}
-				format := sniffImageFormat(imagePrefix(res.Str))
-				if !slices.Contains(supportedImageFormats, format) && !slices.Contains(formats, format) {
-					formats = append(formats, format)
-				}
-				return true
-			})
-		}
+		forEachImage(messages, func(res gjson.Result) {
+			if res.Type != gjson.String {
+				return
+			}
+			format := sniffImageFormat(imagePrefix(res.Str))
+			if !slices.Contains(supportedImageFormats, format) && !slices.Contains(formats, format) {
+				formats = append(formats, format)
+			}
+		})
 		if len(formats) > 0 {
 			log.InfoContext(r.Context(), "Request uses deprecated image formats",
 				"requestedModel", gjson.GetBytes(body, "model").String(), "formats", formats)

@@ -34,6 +34,10 @@ func TestResolve(t *testing.T) {
 			input:    "deepseek-flash-latest",
 			expected: "deepseek-v4.1-flash",
 		},
+		"deepseek flash checkpoint to current": {
+			input:    "deepseek-v4.1-flash-1214",
+			expected: "deepseek-v4.1-flash",
+		},
 		"whisper short to full": {
 			input:    "whisper-large-v3",
 			expected: "openai/whisper-large-v3",

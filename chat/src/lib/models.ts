@@ -5,7 +5,7 @@ export const DEFAULT_MODEL_ID = 'glm-flash-latest';
 export const ANONYMOUS_MAX_CHARACTERS = anonymousPolicy.maxCharacters;
 
 // Effort levels accepted by the models that expose `reasoning_effort`. Each model
-// only honours a subset: gpt-oss takes low/medium/high, glm low/high/max.
+// only honours a subset: gpt-oss takes low/medium/high, glm and deepseek low/high/max.
 export type ReasoningEffort = 'low' | 'medium' | 'high' | 'max';
 
 export interface ModelInfo {
@@ -66,6 +66,16 @@ export const modelConfig: Record<string, ModelInfo> = {
     reasoningEffort: { normal: 'low', extended: 'high' },
     supportsFileUploads: true,
     supportsVision: false,
+    maxWords: 70000,
+  },
+  'deepseek-flash-latest': {
+    displayName: 'DeepSeek-V4.1-Flash',
+    subtitle: 'A fast model from DeepSeek with vision',
+    systemPrompt: getSystemPrompt('deepseek-flash-latest'),
+    thinkingMode: 'extended',
+    reasoningEffort: { normal: 'low', extended: 'max' },
+    supportsFileUploads: true,
+    supportsVision: true,
     maxWords: 70000,
   },
 };

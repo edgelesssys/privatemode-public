@@ -28,7 +28,7 @@ stdenv.mkDerivation (finalAttrs: {
     ];
     fetcherVersion = 4;
     sourceRoot = "${finalAttrs.src.name}/chat";
-    hash = "sha256-+DNQ8hxIcoVff4sM87hgkdVap46ZN/K8Qsz/YW+3nxw=";
+    hash = "sha256-RTy2hyDP23beDQi9xV1foOdR4aKdAx97EYQJZfzHxPo=";
   };
 
   nativeBuildInputs = [

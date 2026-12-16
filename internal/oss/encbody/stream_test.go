@@ -8,6 +8,8 @@ import (
 	"bytes"
 	"encoding/binary"
 	"io"
+	"math"
+	"runtime"
 	"testing"
 
 	"github.com/edgelesssys/continuum/internal/oss/constants"
@@ -227,6 +229,16 @@ func TestStreamReaderAppendFramePayloadErrors(t *testing.T) {
 			buf:     binary.BigEndian.AppendUint32(nil, 64*1024),
 			wantErr: io.ErrUnexpectedEOF,
 		},
+		"truncated within a later read step": {
+			buf:     truncatedFrame(1<<20, frameMinReadStep+100*1024),
+			dst:     []byte("keep"),
+			wantErr: io.ErrUnexpectedEOF,
+		},
+		"truncated at a read step boundary": {
+			buf:     truncatedFrame(1<<20, frameMinReadStep),
+			dst:     []byte("keep"),
+			wantErr: io.ErrUnexpectedEOF,
+		},
 	}
 
 	for name, tc := range tests {
@@ -241,4 +253,22 @@ func TestStreamReaderAppendFramePayloadErrors(t *testing.T) {
 			assert.Equal(t, string(tc.dst), string(got), "dst keeps its original contents on error")
 		})
 	}
+}
+
+func TestStreamReaderAppendFramePayloadAnnouncedSizeNotAllocated(t *testing.T) {
+	// 1 MiB delivered for a 4 GiB announced length: stepped reads peak near 2 MiB.
+	fr := testFrameReader(bytes.NewReader(truncatedFrame(math.MaxUint32, 1<<20)), math.MaxUint32)
+
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	_, err := fr.appendFramePayload(nil)
+	runtime.ReadMemStats(&after)
+
+	require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+	assert.Less(t, after.TotalAlloc-before.TotalAlloc, uint64(16<<20))
+}
+
+// truncatedFrame returns a frame announcing size bytes but carrying only n.
+func truncatedFrame(size, n int) []byte {
+	return append(binary.BigEndian.AppendUint32(nil, uint32(size)), make([]byte, n)...)
 }

@@ -129,6 +129,8 @@
     if (modelId === 'openai/gpt-oss-120b') return $t('model.gptOssSubtitle');
     if (modelId === 'glm-latest') return $t('model.glmSubtitle');
     if (modelId === 'glm-flash-latest') return $t('model.glmFlashSubtitle');
+    if (modelId === 'deepseek-flash-latest')
+      return $t('model.deepseekFlashSubtitle');
     return modelConfig[modelId]?.subtitle;
   }
 

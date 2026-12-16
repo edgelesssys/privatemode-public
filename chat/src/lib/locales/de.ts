@@ -176,6 +176,8 @@ export const de: Record<TranslationKey, string> = {
     'Unser größtes Modell für deine anspruchsvollsten Aufgaben',
   'model.glmFlashSubtitle':
     'Ein schnelles Modell, das starke Allround-Fähigkeiten mit Bilderkennung kombiniert',
+  'model.deepseekFlashSubtitle':
+    'Ein schnelles Modell von DeepSeek mit Bilderkennung',
   'error.authSuffix':
     'Dein API-Schlüssel ist möglicherweise ungültig oder abgelaufen.',
   'error.updateApiKey': 'API-Schlüssel aktualisieren',

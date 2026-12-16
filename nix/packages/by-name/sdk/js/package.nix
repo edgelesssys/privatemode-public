@@ -25,7 +25,7 @@ stdenv.mkDerivation (finalAttrs: {
     ];
     fetcherVersion = 4;
     sourceRoot = "${finalAttrs.src.name}/sdk/js";
-    hash = "sha256-vH49PRAgui2S8XLn5wPrMKqoTupY8M4Vr1So2LFQKzM=";
+    hash = "sha256-/5pEgcXvRhlYYnoy5Var22z1xbBMsRwEUDfcJfJQnhc=";
   };
 
   nativeBuildInputs = [

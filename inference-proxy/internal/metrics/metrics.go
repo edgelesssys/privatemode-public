@@ -22,6 +22,7 @@ import (
 type Server struct {
 	workloadMetricsURL string
 	prober             prober
+	restarter          restarter
 	log                *slog.Logger
 	handler            http.Handler
 	httpClient         httpClient
@@ -31,11 +32,12 @@ type Server struct {
 }
 
 // NewServer creates a new Server.
-func NewServer(workloadMetricsURL, workloadReadyURL string, prober prober, serverReady *atomic.Bool, log *slog.Logger) *Server {
+func NewServer(workloadMetricsURL, workloadReadyURL string, prober prober, restarter restarter, serverReady *atomic.Bool, log *slog.Logger) *Server {
 	mux := http.NewServeMux()
 	s := &Server{
 		workloadMetricsURL: workloadMetricsURL,
 		prober:             prober,
+		restarter:          restarter,
 		log:                log,
 		handler:            mux,
 		httpClient:         httputil.NewClient(),
@@ -109,6 +111,10 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) workloadHealthHandler(url string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !s.restarter.Ready(r.Context()) {
+			http.Error(w, "workload is draining or restarting", http.StatusServiceUnavailable)
+			return
+		}
 		req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, url, http.NoBody)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -146,4 +152,8 @@ type httpClient interface {
 
 type prober interface {
 	CheckLiveness(ctx context.Context) error
+}
+
+type restarter interface {
+	Ready(ctx context.Context) bool
 }

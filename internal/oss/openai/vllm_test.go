@@ -243,6 +243,42 @@ func TestMediaContentValidator(t *testing.T) {
 	}
 }
 
+func TestKVTransferParamsValidator(t *testing.T) {
+	testCases := map[string]struct {
+		body       string
+		wantStatus int
+	}{
+		"remote prefill cached tokens rejected": {
+			body:       `{"kv_transfer_params":{"do_remote_prefill":true,"remote_prefill_cached_tokens":7}}`,
+			wantStatus: http.StatusBadRequest,
+		},
+		"escaped key rejected": {
+			body:       `{"kv\u005ftransfer_params":{"prompt_token_ids":[1,2,3]}}`,
+			wantStatus: http.StatusBadRequest,
+		},
+		"empty object rejected": {
+			body:       `{"kv_transfer_params":{}}`,
+			wantStatus: http.StatusBadRequest,
+		},
+		"null accepted": {
+			body:       `{"kv_transfer_params":null}`,
+			wantStatus: http.StatusOK,
+		},
+		"missing field accepted": {
+			body:       `{"messages":[{"role":"user","content":"kv_transfer_params"}]}`,
+			wantStatus: http.StatusOK,
+		},
+	}
+
+	for name, tc := range testCases {
+		t.Run(name, func(t *testing.T) {
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, constants.OpenAIChatCompletionsEndpoint, strings.NewReader(tc.body))
+			err := KVTransferParamsValidator(slog.Default())(req)
+			assert.Equal(t, tc.wantStatus, forwarder.StatusFromError(err))
+		})
+	}
+}
+
 func TestStreamUsageReportingInjector(t *testing.T) {
 	testCases := map[string]struct {
 		request           ChatRequest

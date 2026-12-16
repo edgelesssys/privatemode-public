@@ -17,8 +17,12 @@ import (
 
 var errFrameTooLarge = errors.New("frame exceeds maximum size")
 
-// framePrefixLen is the byte length of a frame's big-endian uint32 length prefix.
-const framePrefixLen = 4
+const (
+	// framePrefixLen is the byte length of a frame's big-endian uint32 length prefix.
+	framePrefixLen = 4
+	// frameMinReadStep is the minimum step in which appendFramePayload reads a frame payload.
+	frameMinReadStep = 64 << 10
+)
 
 // appendEncryptedFrame encrypts plaintext with sealer and appends it as a length-prefixed frame to
 // dst, returning the extended slice. On error, dst is returned with its original contents.
@@ -57,7 +61,7 @@ func newStreamReader(r io.Reader, opener *oae.Opener, maxFrameSize uint32) *stre
 // appendFramePayload is an internal helper which reads the next length-prefixed frame and appends its
 // payload to dst. Returns io.EOF when the stream ends cleanly on a frame boundary and
 // io.ErrUnexpectedEOF when it ends mid-frame. On error, dst is returned with its original contents
-// and the stream is left in an undefined state.
+// and the stream is left in an undefined state. The buffer grows with the bytes received.
 func (s *streamReader) appendFramePayload(dst []byte) ([]byte, error) {
 	if _, err := io.ReadFull(s.r, s.prefixBuf[:]); err != nil {
 		return dst, err
@@ -68,12 +72,18 @@ func (s *streamReader) appendFramePayload(dst []byte) ([]byte, error) {
 	}
 
 	base := len(dst)
-	dst = slices.Grow(dst, int(size))[:base+int(size)]
-	if _, err := io.ReadFull(s.r, dst[base:]); err != nil {
-		if errors.Is(err, io.EOF) {
-			err = io.ErrUnexpectedEOF
+	for remaining := int(size); remaining > 0; {
+		// each step reads as many bytes as read so far, starting with [frameMinReadStep]
+		step := min(remaining, max(frameMinReadStep, len(dst)-base))
+		off := len(dst)
+		dst = slices.Grow(dst, step)[:off+step]
+		if _, err := io.ReadFull(s.r, dst[off:]); err != nil {
+			if errors.Is(err, io.EOF) {
+				err = io.ErrUnexpectedEOF
+			}
+			return dst[:base], err
 		}
-		return dst[:base], err
+		remaining -= step
 	}
 	return dst, nil
 }
