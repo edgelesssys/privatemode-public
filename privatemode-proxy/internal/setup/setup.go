@@ -5,6 +5,7 @@ package setup
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -70,16 +71,18 @@ func SecretManager(ctx context.Context, flags Flags, httpClient *http.Client, lo
 }
 
 func newSecretManager(secretUpdater *updater.Updater, currentManifest func() string, mfLogger *manifestlog.Logger, cred auth.Credential) *secretmanager.SecretManager {
-	return secretmanager.New(func(ctx context.Context, cred auth.Credential) (string, []byte, error) {
-		id, data, err := secretUpdater.UpdateSecret(ctx, cred)
+	return secretmanager.New(func(ctx context.Context, cred auth.Credential) (secretmanager.Secret, error) {
+		secret, err := secretUpdater.UpdateSecret(ctx, cred)
 		if err != nil {
-			return "", nil, err
+			return secretmanager.Secret{}, err
 		}
+		manifest := []byte(currentManifest())
 		if mfLogger != nil {
-			if err := mfLogger.WriteEntry([]byte(currentManifest()), id); err != nil {
-				return "", nil, fmt.Errorf("logging manifest: %w", err)
+			if err := mfLogger.WriteEntry(manifest, secret.ID); err != nil {
+				return secretmanager.Secret{}, fmt.Errorf("logging manifest: %w", err)
 			}
 		}
-		return id, data, nil
+		secret.ManifestDigest = fmt.Sprintf("%x", sha256.Sum256(manifest))
+		return secret, nil
 	}, cred)
 }

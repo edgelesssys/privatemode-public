@@ -26,6 +26,7 @@ type Flags struct {
 	APIKey                        string
 	APIKeyFallback                server.APIKeyFallback
 	DeferAttestation              bool
+	ExperimentalWebSearch         bool
 	TimeoutRead                   time.Duration
 	TimeoutReadHeader             time.Duration
 	TimeoutWrite                  time.Duration
@@ -38,6 +39,7 @@ type Flags struct {
 	DumpRequestsDir               string
 	CORSAllowedOrigins            []string
 	ClientID                      string
+	CheckAPIKeyBeforeBody         bool
 	ModelsDocument                *server.ModelsDocument
 }
 
@@ -62,6 +64,7 @@ func NewServer(flags Flags, client *http.Client, manager *secretmanager.SecretMa
 		APIEndpoint:                  flags.APIEndpoint,
 		APIKey:                       flags.APIKey,
 		APIKeyFallback:               flags.APIKeyFallback,
+		ExperimentalWebSearch:        flags.ExperimentalWebSearch,
 		ProtocolScheme:               forwarder.SchemeHTTPS,
 		TimeoutRead:                  flags.TimeoutRead,
 		TimeoutReadHeader:            flags.TimeoutReadHeader,
@@ -74,6 +77,7 @@ func NewServer(flags Flags, client *http.Client, manager *secretmanager.SecretMa
 		DumpRequestsDir:              flags.DumpRequestsDir,
 		CORSAllowedOrigins:           flags.CORSAllowedOrigins,
 		ClientID:                     flags.ClientID,
+		CheckAPIKeyBeforeBody:        flags.CheckAPIKeyBeforeBody,
 		ModelsDocument:               flags.ModelsDocument,
 	}
 

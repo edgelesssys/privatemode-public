@@ -111,11 +111,9 @@ class GPUWatermarkSampler(Sampler):
         skip_mask = ~watermarking | (contexts < 0).any(dim=-1)
         if repeated_contexts is not None:
             skip_mask |= repeated_contexts
-        if self.watermark_start_pos is not None:
-            skip_mask |= (
-                self.req_states.total_len.gpu[expanded_idx_mapping]
-                < self.watermark_start_pos.gpu[expanded_idx_mapping]
-            )
+        delayed = self._get_delayed(expanded_idx_mapping)
+        if delayed is not None:
+            skip_mask |= delayed
 
         random_sampler = RandomSampler(
             expanded_idx_mapping=expanded_idx_mapping,
@@ -141,6 +139,21 @@ class GPUWatermarkSampler(Sampler):
                 sampled,
             )
         return sampled, output_logits
+
+    def _get_delayed(
+        self,
+        expanded_idx_mapping: torch.Tensor,
+        expanded_local_pos: torch.Tensor | None = None,
+    ) -> torch.Tensor | None:
+        """Rows whose token falls before the request's first watermarked
+        position, or None without a delay. Row i samples the token at position
+        `total_len + expanded_local_pos[i]` of its request."""
+        if self.watermark_start_pos is None:
+            return None
+        positions = self.req_states.total_len.gpu[expanded_idx_mapping]
+        if expanded_local_pos is not None:
+            positions = positions + expanded_local_pos
+        return positions < self.watermark_start_pos.gpu[expanded_idx_mapping]
 
     def _get_repeated_contexts(
         self,
@@ -175,9 +188,9 @@ class GPUWatermarkSampler(Sampler):
     ) -> torch.Tensor:
         """Build contexts for flattened verification rows.
 
-        With committed tokens ``[10, 11]``, drafts ``[20, 21]``, and width 2,
-        local positions ``[0, 1, 2]`` use contexts ``[10, 11]``, ``[11, 20]``,
-        and ``[20, 21]``. The first verification row precedes the first draft.
+        With committed tokens `[10, 11]`, drafts `[20, 21]`, and width 2,
+        local positions `[0, 1, 2]` use contexts `[10, 11]`, `[11, 20]`,
+        and `[20, 21]`. The first verification row precedes the first draft.
         """
         context_width = self.watermarker.context_width
         req_indices = expanded_idx_mapping.to(torch.int64)

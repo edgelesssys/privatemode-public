@@ -20,6 +20,7 @@ import (
 	"github.com/edgelesssys/continuum/internal/oss/openai"
 	"github.com/edgelesssys/continuum/internal/oss/persist"
 	"github.com/edgelesssys/continuum/internal/oss/sse"
+	"github.com/tidwall/gjson"
 )
 
 // ChatCompletionsStream is a stream of decrypted chat completion
@@ -52,12 +53,7 @@ func (c *Client) ChatCompletionsWithOptions(
 	body []byte,
 	opts RequestOptions,
 ) (*Response, error) {
-	req, err := c.prepareChatCompletionsRequest(ctx, body, opts)
-	if err != nil {
-		return nil, err
-	}
-
-	resp, err := c.doEncryptedAPIRequest(req)
+	resp, err := c.chatCompletions(ctx, body, opts)
 	if err != nil {
 		return nil, fmt.Errorf("sending request: %w", err)
 	}
@@ -88,12 +84,7 @@ func (c *Client) StreamChatCompletionsWithOptions(
 	body []byte,
 	opts RequestOptions,
 ) (*ChatCompletionsStream, error) {
-	req, err := c.prepareChatCompletionsRequest(ctx, body, opts)
-	if err != nil {
-		return nil, err
-	}
-
-	resp, err := c.doEncryptedAPIRequest(req)
+	resp, err := c.chatCompletions(ctx, body, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -110,13 +101,19 @@ func (c *Client) StreamChatCompletionsWithOptions(
 	}, nil
 }
 
-// prepareChatCompletionsRequest builds the plain HTTP request and applies
-// the relevant request mutators.
-func (c *Client) prepareChatCompletionsRequest(
+func (c *Client) chatCompletions(ctx context.Context, body []byte, opts RequestOptions) (*forwarder.StreamingResponse, error) {
+	if gjson.GetBytes(body, "web_search_options").Exists() {
+		return c.webSearchChat(ctx, body, opts)
+	}
+	return c.chatTurn(ctx, body, opts)
+}
+
+// chatTurn applies the request mutators and encrypts each model turn independently.
+func (c *Client) chatTurn(
 	ctx context.Context,
 	body []byte,
 	opts RequestOptions,
-) (*http.Request, error) {
+) (*forwarder.StreamingResponse, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.apiBaseURL+constants.OpenAIChatCompletionsEndpoint, bytes.NewReader(body))
 	if err != nil {
 		return nil, fmt.Errorf("creating request: %w", err)
@@ -147,7 +144,7 @@ func (c *Client) prepareChatCompletionsRequest(
 		return nil, fmt.Errorf("mutating request: %w", err)
 	}
 
-	return req, nil
+	return c.doEncryptedAPIRequest(req)
 }
 
 // Next returns the next decrypted chunk from the stream.

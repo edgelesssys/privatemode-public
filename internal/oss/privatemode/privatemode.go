@@ -126,6 +126,8 @@ type Client struct {
 	// nvidiaOCSPPolicy defaults to accepting only good statuses.
 	nvidiaOCSPPolicy NvidiaOCSPPolicy
 
+	experimentalWebSearch bool
+
 	// cred is the credential used for authentication with the
 	// Privatemode deployment. It may be an API key, a Clerk JWT, or
 	// an anonymous credential, and can be updated at runtime with
@@ -228,6 +230,13 @@ func (c *Client) WithHTTPClient(httpClient *http.Client) *Client {
 // A negative grace period causes encrypted requests to fail.
 func (c *Client) WithNvidiaOCSPPolicy(policy NvidiaOCSPPolicy) *Client {
 	c.nvidiaOCSPPolicy = policy
+	return c
+}
+
+// WithExperimentalWebSearch allows chat requests to opt into sending
+// model-generated search queries to Exa outside the encrypted conversation.
+func (c *Client) WithExperimentalWebSearch(enabled bool) *Client {
+	c.experimentalWebSearch = enabled
 	return c
 }
 
@@ -396,9 +405,14 @@ func (c *Client) doAPIRequest(req *http.Request) (*http.Response, error) {
 			req.Header.Add(name, value)
 		}
 	}
+	req.Header.Set(constants.PrivatemodeSecretIDHeader, c.currentSecret.ID)
+	return c.sendAPIRequest(req)
+}
+
+// sendAPIRequest authenticates the request without copying extra chat headers.
+func (c *Client) sendAPIRequest(req *http.Request) (*http.Response, error) {
 	c.cred.Apply(req.Header)
 	req.Header.Set(constants.PrivatemodeVersionHeader, constants.Version())
-	req.Header.Set(constants.PrivatemodeSecretIDHeader, c.currentSecret.ID)
 	req.Header.Set(requestid.UserHeader, "sdk_"+requestid.New())
 
 	resp, err := c.httpClient.Do(req)

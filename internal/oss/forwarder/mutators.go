@@ -76,7 +76,7 @@ func WithFormRequestMutation(mutate func(*multipart.Form, *multipart.Writer) (bo
 			return fmt.Errorf("reading request: %w", err)
 		}
 
-		boundary, err := parseMultipartBoundaryFromContentType(r.Header.Get("Content-Type"))
+		boundary, err := ParseFormDataBoundary(r.Header.Get("Content-Type"))
 		if err != nil {
 			return NewError("parsing Content-Type header", err, http.StatusBadRequest)
 		}
@@ -85,10 +85,10 @@ func WithFormRequestMutation(mutate func(*multipart.Form, *multipart.Writer) (bo
 		form, err := reader.ReadForm(constants.MaxFileSizeBytes)
 		if err != nil {
 			if errors.Is(err, multipart.ErrMessageTooLarge) {
-				return fmt.Errorf("parsing form: %w", err)
+				return NewError("parsing form", err, http.StatusRequestEntityTooLarge)
 			}
 			// Parse errors quote lines of the body, which is request content.
-			return errors.New("parsing form failed")
+			return NewError("parsing form", errors.New("malformed multipart form"), http.StatusBadRequest)
 		}
 		defer func() { _ = form.RemoveAll() }()
 
@@ -114,9 +114,11 @@ func WithFormRequestMutation(mutate func(*multipart.Form, *multipart.Writer) (bo
 	}
 }
 
-func parseMultipartBoundaryFromContentType(contentType string) (string, error) {
+// ParseFormDataBoundary returns the boundary parameter of a multipart/form-data Content-Type header value.
+// It rejects all other media types.
+func ParseFormDataBoundary(contentType string) (string, error) {
 	mediatype, params, err := mime.ParseMediaType(contentType)
-	if err != nil || (mediatype != "multipart/form-data" && mediatype != "multipart/mixed") {
+	if err != nil || mediatype != "multipart/form-data" {
 		return "", http.ErrNotMultipart
 	}
 	boundary, ok := params["boundary"]

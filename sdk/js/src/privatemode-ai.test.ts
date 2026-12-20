@@ -109,6 +109,35 @@ describe('PrivatemodeCore', () => {
   });
 
   describe('chatCompletions', () => {
+    it('requires a separate web search opt-in for each client', async () => {
+      const options = {
+        apiKey: 'test-key',
+        browserWasmURL,
+        dangerouslyAllowBrowser: !isNode,
+      };
+      const ordinary = new PrivatemodeCore(options);
+      const experimental = new PrivatemodeCore({
+        ...options,
+        experimentalWebSearch: true,
+      });
+      try {
+        const manifest = new TextEncoder().encode('{}');
+        await ordinary.initializeOffline(manifest);
+        await experimental.initializeOffline(manifest);
+        const request = { model: 'm', messages: [], web_search_options: {} };
+        await expect(ordinary.chatCompletions(request)).rejects.toThrow(
+          /web search is disabled/,
+        );
+        // Exercise the enabled client's tool validation without a live model.
+        await expect(
+          experimental.chatCompletions({ ...request, n: 2 }),
+        ).rejects.toThrow(/web search requires a single completion/);
+      } finally {
+        ordinary.close();
+        experimental.close();
+      }
+    });
+
     it.skipIf(!RUN_INTEGRATION_TESTS)(
       'sends an encrypted chat completions request and returns a decrypted response',
       async () => {

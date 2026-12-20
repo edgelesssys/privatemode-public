@@ -32,6 +32,8 @@ const (
 	UnstructuredEndpoint = "/unstructured"
 	// UnstructuredGeneralEndpoint is the upstream endpoint for Unstructured document processing.
 	UnstructuredGeneralEndpoint = "/general/v0/general"
+	// APIKeyCheckEndpoint checks a Bearer API key without performing inference.
+	APIKeyCheckEndpoint = "/privatemode/v1/auth/check"
 
 	// WorkloadTaskGenerate is the vLLM task for text generation.
 	WorkloadTaskGenerate = "generate"
@@ -112,6 +114,8 @@ const (
 	// Even though this information is already available in the request body if used, this serves as an additional hint for the proxy
 	// to facilitate OCSP checks, which rely on the inference secret ID.
 	PrivatemodeSecretIDHeader = "Privatemode-Secret-ID"
+	// PrivatemodeManifestDigestHeader identifies the manifest used to attest the inference secret.
+	PrivatemodeManifestDigestHeader = "Privatemode-Manifest-Digest"
 	// PrivatemodeJWTHeader carries a Clerk session JWT for API-key-less authentication.
 	PrivatemodeJWTHeader = "Privatemode-JWT"
 	// PrivatemodeAnonymousAuthHeader carries client fingerprinting data for anonymous auth.

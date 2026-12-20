@@ -5,7 +5,9 @@ package setup
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/x509"
+	"encoding/hex"
 	"errors"
 	"log/slog"
 	"path/filepath"
@@ -23,6 +25,7 @@ import (
 
 func TestSecretManagerManifestLog(t *testing.T) {
 	const manifest = `{"Policies":{"attested":{}}}`
+	wantDigest := sha256.Sum256([]byte(manifest))
 	failure := errors.New("update failed")
 	for _, stage := range []string{"success", "attestation failure", "exchange failure"} {
 		t.Run(stage, func(t *testing.T) {
@@ -60,6 +63,7 @@ func TestSecretManagerManifestLog(t *testing.T) {
 			}
 			require.NoError(err)
 			require.Equal("exchanged-secret", secret.ID)
+			require.Equal(hex.EncodeToString(wantDigest[:]), secret.ManifestDigest)
 			require.Equal([]byte("secret-data"), secret.Data)
 			manifestPath := filepath.Join(manifestDir, "1.json")
 			content, err := afero.ReadFile(fs, manifestPath)

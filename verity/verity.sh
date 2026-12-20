@@ -29,6 +29,11 @@ cd "${TMPDIR:-/tmp}" || exit 1
 
 umask 22
 repo_name="model_repo"
+# The clone can be on a host directory that outlives the pod, so it is removed on exit or SIGTERM.
+# As PID 1 the script ignores SIGTERM unless it traps it. The trap runs once the current command ends.
+trap 'rm -rf "${TMPDIR:-/tmp}/${repo_name}"; rmdir "${TMPDIR:-/tmp}" 2>/dev/null || true' EXIT
+trap 'exit 143' TERM
+trap 'exit 130' INT
 GIT_LFS_SKIP_SMUDGE=1 git clone "${model_src}" "${repo_name}"
 pushd "${repo_name}" || exit 1
 git checkout "${commit}"

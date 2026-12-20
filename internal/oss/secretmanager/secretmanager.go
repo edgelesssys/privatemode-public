@@ -36,6 +36,7 @@ type SecretManager struct {
 type Secret struct {
 	ID             string
 	Data           []byte
+	ManifestDigest string // Hex-encoded SHA-256 of the attested manifest, when recorded.
 	ExpirationDate time.Time
 }
 
@@ -46,7 +47,7 @@ func (s Secret) Map() map[string][]byte {
 	}
 }
 
-type updateSecretFn func(ctx context.Context, cred auth.Credential) (string, []byte, error)
+type updateSecretFn func(ctx context.Context, cred auth.Credential) (Secret, error)
 
 // New creates a new SecretManager.
 // To do eager attestation, call LatestSecret afterward and discard the secret.
@@ -172,7 +173,7 @@ func (sm *SecretManager) updateSecret(ctx context.Context) error {
 	cred := sm.credential
 	sm.updating = make(chan struct{})
 	sm.mut.Unlock()
-	id, data, err := sm.updateSecretFn(ctx, cred)
+	secret, err := sm.updateSecretFn(ctx, cred)
 	sm.mut.Lock()
 	close(sm.updating)
 	sm.updating = nil
@@ -181,16 +182,13 @@ func (sm *SecretManager) updateSecret(ctx context.Context) error {
 		return err
 	}
 	firstSecret := sm.secret == nil
-	sm.secret = &Secret{
-		ID:   id,
-		Data: data,
-		// Clock.Now() returns the current time with monotonic time. Some operations on monotonic
-		// times do not work on MacOS as the OS stops the monotonic clock when the system goes
-		// to sleep. This leads to expiration time comparison failure after sleep.
-		// To prevent this, we must remove the monotonic part using Round(0).
-		// Cf. https://pkg.go.dev/time#hdr-Monotonic_Clocks
-		ExpirationDate: now.Round(0).Add(secretLifetime - secretRefreshBuffer),
-	}
+	// Clock.Now() returns the current time with monotonic time. Some operations on monotonic
+	// times do not work on MacOS as the OS stops the monotonic clock when the system goes
+	// to sleep. This leads to expiration time comparison failure after sleep.
+	// To prevent this, we must remove the monotonic part using Round(0).
+	// Cf. https://pkg.go.dev/time#hdr-Monotonic_Clocks
+	secret.ExpirationDate = now.Round(0).Add(secretLifetime - secretRefreshBuffer)
+	sm.secret = &secret
 	if firstSecret {
 		close(sm.secretReady)
 	}

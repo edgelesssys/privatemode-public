@@ -36,11 +36,11 @@ def _argmax_finish(PV, PI, OUT, SPLITS: tl.constexpr, BLOCK: tl.constexpr):
 
 
 def greedy_argmax(logits: torch.Tensor) -> torch.Tensor:
-    """Like ``logits.argmax(dim=-1)``, but treats NaNs as -inf on every path.
+    """Like `logits.argmax(dim=-1)`, but treats NaNs as -inf on every path.
     Ties resolve to the first index.
     """
     if (
-        not logits.is_cuda
+        not (logits.is_cuda or logits.is_xpu)
         or logits.dtype not in (torch.bfloat16, torch.float32)
         or logits.ndim != 2
         or logits.stride(1) != 1

@@ -1,6 +1,6 @@
 {
   "BUILD_BASE_IMAGE": {
-    "value": "pytorch/manylinux2_28-builder:cuda13.0-78e737ad29420ffc4800e677c51e2a852caf8359",
+    "value": "pytorch/manylinux2_28-builder:cuda13.2-9f3983c9d680f3cc243dfa0524efcb881be7869e",
     "reason": "Not used: the Nix build uses nixpkgs' toolchain and the CUDA wheels in wheels.json."
   },
   "DEEPEP_COMMIT_HASH": {
@@ -16,7 +16,7 @@
     "reason": "AWS Elastic Fabric Adapter for multi-node networking. Not shipped."
   },
   "FINAL_BASE_IMAGE": {
-    "value": "nvidia/cuda:13.0.3-base-ubuntu24.04",
+    "value": "nvidia/cuda:13.2.1-base-ubuntu24.04",
     "reason": "Not used: the CUDA libraries come from the Torch wheels (CUDA_VERSION checks their release), the rest from nixpkgs."
   },
   "GDRCOPY_CUDA_VERSION": {

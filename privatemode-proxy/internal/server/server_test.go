@@ -3,6 +3,7 @@
 package server
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -13,10 +14,14 @@ import (
 	"log/slog"
 	"maps"
 	"mime/multipart"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"runtime"
+	"strings"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/edgelesssys/continuum/internal/oss/anthropic"
@@ -56,10 +61,228 @@ func TestReadinessBypassesBodyLimit(t *testing.T) {
 	}
 }
 
+func TestHostedProxyRejectsBeforeUpload(t *testing.T) {
+	var checks atomic.Int32
+	var resetDone atomic.Bool
+	dropConn := func(w http.ResponseWriter, linger int) {
+		conn, _, err := http.NewResponseController(w).Hijack()
+		if !assert.NoError(t, err) {
+			return
+		}
+		assert.NoError(t, conn.(*net.TCPConn).SetLinger(linger))
+		assert.NoError(t, conn.Close())
+	}
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		checks.Add(1)
+		assert.Equal(t, constants.APIKeyCheckEndpoint, r.URL.Path)
+		assert.Equal(t, http.MethodPost, r.Method)
+		assert.Zero(t, r.ContentLength)
+		assert.Empty(t, r.TransferEncoding)
+		assert.Empty(t, r.Header.Get("X-Client-Header"))
+		assert.Regexp(t, "^proxy_[0-9a-f-]{36}$", r.Header.Get(requestid.UserHeader))
+		switch r.Header.Get("Authorization") {
+		case "Bearer invalid":
+			w.WriteHeader(http.StatusUnauthorized)
+		case "Bearer reset-once":
+			if !resetDone.Swap(true) {
+				dropConn(w, 0) // RST
+				return
+			}
+			w.WriteHeader(http.StatusUnauthorized)
+		case "Bearer close-always":
+			dropConn(w, -1) // FIN
+		case "Bearer unavailable":
+			w.WriteHeader(http.StatusBadGateway)
+		default:
+			t.Errorf("unexpected API key check: %q", r.Header.Get("Authorization"))
+			w.WriteHeader(http.StatusInternalServerError)
+		}
+	}))
+	defer api.Close()
+	sut := New(api.Client(), nil, Opts{
+		APIEndpoint:           api.Listener.Addr().String(),
+		ProtocolScheme:        forwarder.SchemeHTTP,
+		CheckAPIKeyBeforeBody: true,
+	}, slog.New(slog.DiscardHandler))
+	proxy := httptest.NewServer(sut.GetHandler())
+	defer proxy.Close()
+
+	testCases := map[string]struct {
+		authorization  string
+		path           string
+		expectedStatus int
+		expectedChecks int32
+	}{
+		"missing key": {
+			authorization:  "",
+			path:           constants.OpenAIChatCompletionsEndpoint,
+			expectedStatus: http.StatusUnauthorized,
+			expectedChecks: 0,
+		},
+		"not a Bearer key": {
+			authorization:  "Basic invalid",
+			path:           constants.AnthropicMessagesEndpoint,
+			expectedStatus: http.StatusUnauthorized,
+			expectedChecks: 0,
+		},
+		"invalid key": {
+			authorization:  "Bearer invalid",
+			path:           constants.OpenAITranscriptionsEndpoint,
+			expectedStatus: http.StatusUnauthorized,
+			expectedChecks: 1,
+		},
+		"gateway error": {
+			authorization:  "Bearer unavailable",
+			path:           constants.UnstructuredEndpoint + constants.UnstructuredGeneralEndpoint,
+			expectedStatus: http.StatusServiceUnavailable,
+			expectedChecks: 1,
+		},
+		"gateway resets the first connection": {
+			authorization:  "Bearer reset-once",
+			path:           constants.OpenAIEmbeddingsEndpoint,
+			expectedStatus: http.StatusUnauthorized,
+			expectedChecks: 2,
+		},
+		"gateway closes every connection": {
+			authorization:  "Bearer close-always",
+			path:           constants.OpenAILegacyCompletionsEndpoint,
+			expectedStatus: http.StatusServiceUnavailable,
+			expectedChecks: 2,
+		},
+	}
+
+	for name, tc := range testCases {
+		t.Run(name, func(t *testing.T) {
+			before := checks.Load()
+			conn, err := (&net.Dialer{Timeout: 5 * time.Second}).DialContext(t.Context(), "tcp", proxy.Listener.Addr().String())
+			require.NoError(t, err)
+			defer conn.Close()
+			require.NoError(t, conn.SetDeadline(time.Now().Add(5*time.Second)))
+			// Send headers on a persistent connection without Expect: 100-continue or any body bytes.
+			_, err = fmt.Fprintf(conn, "POST %s HTTP/1.1\r\nHost: proxy\r\nContent-Length: 1024\r\nAuthorization: %s\r\nX-Client-Header: omitted\r\n\r\n",
+				tc.path, tc.authorization)
+			require.NoError(t, err)
+			reader := bufio.NewReader(conn)
+			resp, err := http.ReadResponse(reader, nil)
+			require.NoError(t, err)
+			defer resp.Body.Close()
+			assert.Equal(t, tc.expectedStatus, resp.StatusCode)
+			assert.True(t, resp.Close)
+			_, err = io.Copy(io.Discard, resp.Body)
+			require.NoError(t, err)
+			_, err = reader.ReadByte()
+			require.ErrorIs(t, err, io.EOF)
+			assert.Equal(t, tc.expectedChecks, checks.Load()-before)
+		})
+	}
+}
+
+func TestHostedProxyRejectsStalledUpload(t *testing.T) {
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer api.Close()
+	sut := New(api.Client(), nil, Opts{
+		APIEndpoint:           api.Listener.Addr().String(),
+		ProtocolScheme:        forwarder.SchemeHTTP,
+		CheckAPIKeyBeforeBody: true,
+	}, slog.New(slog.DiscardHandler))
+
+	for name, http2 := range map[string]bool{"HTTP/1.1 chunked": false, "HTTP/2": true} {
+		t.Run(name, func(t *testing.T) {
+			proxy := httptest.NewUnstartedServer(sut.GetHandler())
+			proxy.EnableHTTP2 = http2
+			proxy.StartTLS()
+			defer proxy.Close()
+
+			// Send part of a body of unknown length, then stall.
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			body, upload := io.Pipe()
+			defer upload.Close()
+			// The HTTP/1.1 client waits for a blocked body read even after its context ends.
+			context.AfterFunc(ctx, func() { _ = upload.CloseWithError(ctx.Err()) })
+			go func() { _, _ = upload.Write([]byte("partial")) }()
+
+			req, err := http.NewRequestWithContext(ctx, http.MethodPost, proxy.URL+constants.OpenAIChatCompletionsEndpoint, body)
+			require.NoError(t, err)
+			req.Header.Set("Authorization", "Bearer invalid")
+			resp, err := proxy.Client().Do(req)
+			require.NoError(t, err)
+			defer resp.Body.Close()
+
+			assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
+			if http2 {
+				assert.Equal(t, 2, resp.ProtoMajor)
+			} else {
+				assert.Equal(t, 1, resp.ProtoMajor)
+				assert.True(t, resp.Close)
+			}
+		})
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestAPIKeyCheckUnanswered(t *testing.T) {
+	hang := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		select {
+		case <-r.Context().Done():
+			return nil, r.Context().Err()
+		case <-time.After(time.Minute):
+			return nil, io.EOF
+		}
+	})
+	testCases := map[string]struct {
+		disconnectAfter  time.Duration
+		expectedStatus   int
+		expectedErrorLog bool
+	}{
+		"client disconnects": {
+			disconnectAfter: time.Second,
+			expectedStatus:  forwarder.StatusClientClosedRequest,
+		},
+		"gateway hangs": {
+			disconnectAfter:  time.Hour,
+			expectedStatus:   http.StatusServiceUnavailable,
+			expectedErrorLog: true,
+		},
+	}
+
+	for name, tc := range testCases {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				defer time.AfterFunc(tc.disconnectAfter, cancel).Stop()
+				var logs bytes.Buffer
+				sut := New(&http.Client{Transport: hang}, nil, Opts{
+					APIEndpoint:           "api",
+					ProtocolScheme:        forwarder.SchemeHTTP,
+					CheckAPIKeyBeforeBody: true,
+				}, slog.New(slog.NewTextHandler(&logs, nil)))
+
+				req := httptest.NewRequestWithContext(ctx, http.MethodPost, constants.OpenAIChatCompletionsEndpoint, http.NoBody)
+				req.Header.Set("Authorization", "Bearer key")
+				resp := httptest.NewRecorder()
+				start := time.Now()
+				sut.GetHandler().ServeHTTP(resp, req)
+
+				assert.Equal(t, tc.expectedStatus, resp.Code)
+				assert.Less(t, time.Since(start), 10*time.Second)
+				assert.Equal(t, tc.expectedErrorLog, strings.Contains(logs.String(), "level=ERROR"))
+			})
+		})
+	}
+}
+
 func TestChatCompletionsPromptEncryption(t *testing.T) {
 	testCases := map[string]struct {
 		clientVersion    string
 		apiKeyFallback   APIKeyFallback
+		checkAPIKey      bool
 		prompt           any
 		requestCacheSalt string
 		proxyCacheSalt   string
@@ -73,6 +296,7 @@ func TestChatCompletionsPromptEncryption(t *testing.T) {
 	}{
 		// Default API-key fallback (never) and cache-salt behavior.
 		"with disabled API key fallback and request API key": {
+			checkAPIKey:      true,
 			expectStatusCode: http.StatusOK,
 			prompt:           "Hello",
 			requestMutator: func(req *http.Request) {
@@ -137,6 +361,7 @@ func TestChatCompletionsPromptEncryption(t *testing.T) {
 		},
 		"derive from configured key replacing placeholder": {
 			apiKeyFallback:   APIKeyFallbackIfPlaceholder,
+			checkAPIKey:      true,
 			deriveCacheSalt:  true,
 			derivedCacheSalt: "4d670e9654dcf0b8d178e28657c282d8d1fb9f2193c48038df0b9a50ef84e6a6",
 			prompt:           "Hello",
@@ -226,6 +451,10 @@ func TestChatCompletionsPromptEncryption(t *testing.T) {
 					forwarder.HTTPError(w, r, http.StatusUnauthorized, "invalid API key: invalid API key")
 					return
 				}
+				if r.URL.Path == constants.APIKeyCheckEndpoint {
+					w.WriteHeader(http.StatusNoContent)
+					return
+				}
 
 				// test set headers
 				appHeader := r.Header.Get(constants.PrivatemodeClientHeader)
@@ -240,12 +469,16 @@ func TestChatCompletionsPromptEncryption(t *testing.T) {
 			}))
 			defer stubAuthBackendServer.Close()
 
-			sut := newTestServer(secret, stubAuthBackendServer.Listener.Addr().String(), tc.proxyCacheSalt)
-			sut.clientID = constants.PrivatemodeClientProxy
-			if tc.apiKeyFallback != "" {
-				sut.apiKeyFallback = tc.apiKeyFallback
-			}
-			sut.promptCacheSaltFromAPIKey = tc.deriveCacheSalt
+			sut := New(stubAuthBackendServer.Client(), &stubSecretManager{secrets: []secretmanager.Secret{secret}}, Opts{
+				APIEndpoint:               stubAuthBackendServer.Listener.Addr().String(),
+				ProtocolScheme:            forwarder.SchemeHTTP,
+				APIKey:                    testAPIKey,
+				APIKeyFallback:            tc.apiKeyFallback,
+				PromptCacheSalt:           tc.proxyCacheSalt,
+				PromptCacheSaltFromAPIKey: tc.deriveCacheSalt,
+				ClientID:                  constants.PrivatemodeClientProxy,
+				CheckAPIKeyBeforeBody:     tc.checkAPIKey,
+			}, slog.Default())
 
 			// Act
 			req := prepareChatRequest(t.Context(), require, &tc.prompt, nil, tc.requestCacheSalt)
@@ -382,12 +615,14 @@ func TestInvalidSecretRetry(t *testing.T) {
 	assert := assert.New(t)
 
 	secretInvalid := secretmanager.Secret{
-		ID:   "123",
-		Data: bytes.Repeat([]byte{0x42}, 32),
+		ID:             "123",
+		Data:           bytes.Repeat([]byte{0x42}, 32),
+		ManifestDigest: "old-digest",
 	}
 	secretValid := secretmanager.Secret{
-		ID:   "456",
-		Data: bytes.Repeat([]byte{0x43}, 32),
+		ID:             "456",
+		Data:           bytes.Repeat([]byte{0x43}, 32),
+		ManifestDigest: "new-digest",
 	}
 
 	// setup a server with secretValid and check that there are two requests
@@ -430,6 +665,8 @@ func TestInvalidSecretRetry(t *testing.T) {
 			return
 		}
 
+		w.Header().Set(constants.PrivatemodeSecretIDHeader, "upstream-id")
+		w.Header().Set(constants.PrivatemodeManifestDigestHeader, "upstream-digest")
 		stub.EchoHandler(secretValid.Map(), slog.Default()).ServeHTTP(w, r)
 	}))
 	defer stubAuthBackendServer.Close()
@@ -452,6 +689,8 @@ func TestInvalidSecretRetry(t *testing.T) {
 
 	require.Equal(http.StatusOK, resp.Code)
 	require.Len(capturedHeaders, 2)
+	assert.Equal(secretValid.ID, resp.Result().Header.Get(constants.PrivatemodeSecretIDHeader))
+	assert.Equal(secretValid.ManifestDigest, resp.Result().Header.Get(constants.PrivatemodeManifestDigestHeader))
 
 	var res openai.ChatResponse
 	require.NoError(json.NewDecoder(resp.Body).Decode(&res))
@@ -471,6 +710,53 @@ func TestInvalidSecretRetry(t *testing.T) {
 		capturedHeaders[0].Get(requestid.UserHeader),
 		capturedHeaders[1].Get(requestid.UserHeader),
 	)
+}
+
+func TestFailedRetryOmitsInferenceHeaders(t *testing.T) {
+	secret := secretmanager.Secret{ID: "expired", Data: bytes.Repeat([]byte{0x42}, 32), ManifestDigest: "old-digest"}
+	backend := httptest.NewServer(stub.EchoHandler(nil, slog.Default()))
+	defer backend.Close()
+	sut := newTestServer(secret, backend.Listener.Addr().String(), "")
+	// The backend rejects the first secret. The replacement cannot initialize an exchange.
+	sut.sm = &stubSecretManager{secrets: []secretmanager.Secret{secret, {ID: "replacement"}}}
+	req := prepareChatRequest(t.Context(), require.New(t), "Hello", nil, "")
+	resp := httptest.NewRecorder()
+	sut.GetHandler().ServeHTTP(resp, req)
+	require.Equal(t, http.StatusInternalServerError, resp.Code)
+	require.Contains(t, resp.Body.String(), "initializing encrypted exchange")
+	assert.Empty(t, resp.Result().Header.Values(constants.PrivatemodeSecretIDHeader))
+	assert.Empty(t, resp.Result().Header.Values(constants.PrivatemodeManifestDigestHeader))
+}
+
+func TestStreamingInferenceHeaders(t *testing.T) {
+	const events = "data: {\"choices\":[]}\n\ndata: [DONE]\n\n"
+	secret := secretmanager.Secret{ID: "stream", Data: bytes.Repeat([]byte{0x42}, 32), ManifestDigest: "stream-digest"}
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		exchange, err := encbody.InitializeServerExchange(secret.Data, r)
+		if !assert.NoError(t, err) {
+			return
+		}
+		if _, err := exchange.DecryptRequest(r); !assert.NoError(t, err) {
+			return
+		}
+		stream := &forwarder.StreamingResponse{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"text/event-stream"}}, Body: io.NopCloser(bytes.NewBufferString(events))}
+		if !assert.NoError(t, exchange.EncryptSSEResponse(stream, constants.MaxSSEEventBytes)) {
+			return
+		}
+		defer stream.Body.Close()
+		assert.NoError(t, forwarder.SendResponse(w, stream))
+	}))
+	defer backend.Close()
+	sut := newTestServer(secret, backend.Listener.Addr().String(), "")
+	req := prepareJSONRequest(t.Context(), require.New(t), constants.OpenAIChatCompletionsEndpoint, openai.ChatRequest{Model: "model", Stream: true})
+	req.Header.Set("Accept", "text/event-stream")
+	resp := httptest.NewRecorder()
+	sut.GetHandler().ServeHTTP(resp, req)
+	require.Equal(t, http.StatusOK, resp.Code)
+	assert.Equal(t, secret.ID, resp.Result().Header.Get(constants.PrivatemodeSecretIDHeader))
+	assert.Equal(t, secret.ManifestDigest, resp.Result().Header.Get(constants.PrivatemodeManifestDigestHeader))
+	assert.Equal(t, "text/event-stream", resp.Result().Header.Get("Content-Type"))
+	assert.Equal(t, events, resp.Body.String())
 }
 
 // Error responses from outside the TCB are unencrypted and must reach the client with their headers.
@@ -674,8 +960,9 @@ func TestTools(t *testing.T) {
 
 func TestUnstructuredEncrypted(t *testing.T) {
 	secret := secretmanager.Secret{
-		ID:   "456",
-		Data: bytes.Repeat([]byte{0x24}, 32),
+		ID:             "456",
+		Data:           bytes.Repeat([]byte{0x24}, 32),
+		ManifestDigest: "attested-digest",
 	}
 
 	formDataHandler := func(r *http.Request) (map[string]string, error) {
@@ -767,6 +1054,8 @@ func TestUnstructuredEncrypted(t *testing.T) {
 			resp := httptest.NewRecorder()
 			sut.GetHandler().ServeHTTP(resp, req)
 			require.Equal(t, http.StatusOK, resp.Code)
+			assert.Equal(t, secret.ID, resp.Result().Header.Get(constants.PrivatemodeSecretIDHeader))
+			assert.Equal(t, secret.ManifestDigest, resp.Result().Header.Get(constants.PrivatemodeManifestDigestHeader))
 
 			var jsonResp map[string]string
 			require.NoError(t, json.NewDecoder(resp.Body).Decode(&jsonResp))
@@ -941,6 +1230,104 @@ func TestInferenceHeaders(t *testing.T) {
 			resp := httptest.NewRecorder()
 			sut.GetHandler().ServeHTTP(resp, req)
 			assert.Equal(http.StatusOK, resp.Code)
+		})
+	}
+}
+
+func TestModelFromFormRequest(t *testing.T) {
+	writeFile := func(fieldName string, size int) func(*multipart.Writer) error {
+		return func(writer *multipart.Writer) error {
+			part, err := writer.CreateFormFile(fieldName, "audio.mp3")
+			if err != nil {
+				return err
+			}
+			_, err = part.Write(make([]byte, size))
+			return err
+		}
+	}
+	writeField := func(name, value string) func(*multipart.Writer) error {
+		return func(writer *multipart.Writer) error { return writer.WriteField(name, value) }
+	}
+
+	testCases := map[string]struct {
+		parts     []func(*multipart.Writer) error
+		mediaType string // replaces multipart/form-data in the Content-Type header if set
+		truncate  int
+		wantModel string
+		wantErr   string
+	}{
+		"model after file": {
+			parts:     []func(*multipart.Writer) error{writeFile("file", 1024*1024), writeField("model", "whisper")},
+			wantModel: "whisper",
+		},
+		"first model wins": {
+			parts:     []func(*multipart.Writer) error{writeField("model", "first"), writeField("model", "second")},
+			wantModel: "first",
+		},
+		"file named model is ignored": {
+			parts:     []func(*multipart.Writer) error{writeFile("model", 16), writeField("model", "whisper")},
+			wantModel: "whisper",
+		},
+		"empty model": {
+			parts:   []func(*multipart.Writer) error{writeField("model", "")},
+			wantErr: "no model specified in request",
+		},
+		"missing model": {
+			parts:   []func(*multipart.Writer) error{writeFile("file", 16)},
+			wantErr: "no model specified in request",
+		},
+		"not multipart": {
+			parts:     []func(*multipart.Writer) error{writeField("model", "whisper")},
+			mediaType: "application/json",
+			wantErr:   "parsing Content-Type header",
+		},
+		"multipart but not form-data": {
+			parts:     []func(*multipart.Writer) error{writeField("model", "whisper")},
+			mediaType: "multipart/mixed",
+			wantErr:   "parsing Content-Type header",
+		},
+		"truncated file without model": {
+			parts:    []func(*multipart.Writer) error{writeFile("file", 1024)},
+			truncate: 100, // cuts off the closing boundary and the end of the file
+			wantErr:  "parsing multipart form",
+		},
+	}
+
+	for name, tc := range testCases {
+		t.Run(name, func(t *testing.T) {
+			require := require.New(t)
+			assert := assert.New(t)
+
+			req := prepareMultiPartRequest(t.Context(), require, constants.OpenAITranscriptionsEndpoint, func(writer *multipart.Writer) error {
+				for _, writePart := range tc.parts {
+					if err := writePart(writer); err != nil {
+						return err
+					}
+				}
+				return nil
+			})
+			body, err := io.ReadAll(req.Body)
+			require.NoError(err)
+			body = body[:len(body)-tc.truncate]
+			if tc.mediaType != "" {
+				contentType := req.Header.Get("Content-Type")
+				req.Header.Set("Content-Type", strings.Replace(contentType, "multipart/form-data", tc.mediaType, 1))
+			}
+			req.Body = io.NopCloser(bytes.NewReader(body))
+
+			gotModel, err := modelFromFormRequest(req)
+			if tc.wantErr != "" {
+				require.ErrorContains(err, tc.wantErr)
+				assert.Equal(http.StatusBadRequest, forwarder.StatusFromError(err))
+			} else {
+				require.NoError(err)
+				assert.Equal(tc.wantModel, gotModel)
+			}
+
+			// The body must remain readable for encryption and forwarding.
+			bodyAfter, err := io.ReadAll(req.Body)
+			require.NoError(err)
+			assert.True(bytes.Equal(body, bodyAfter))
 		})
 	}
 }

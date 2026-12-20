@@ -7,6 +7,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,11 +20,14 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/edgelesssys/continuum/internal/oss/constants"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/net/http2"
+	"golang.org/x/net/http2/hpack"
 )
 
 const (
@@ -383,6 +387,144 @@ func TestForwardMaxBodyBytes(t *testing.T) {
 			assert.Equal(t, tc.expectedStatusCode, resp.Code)
 		})
 	}
+}
+
+func TestIsDownstreamAbortServerErrors(t *testing.T) {
+	resetWith := func(code http2.ErrCode) func(*http2.Framer, net.Conn) error {
+		return func(fr *http2.Framer, _ net.Conn) error { return fr.WriteRSTStream(1, code) }
+	}
+	testCases := map[string]struct {
+		abort func(*http2.Framer, net.Conn) error
+		want  bool
+	}{
+		"h2 CANCEL":            {abort: resetWith(http2.ErrCodeCancel), want: true},
+		"h2 NO_ERROR":          {abort: resetWith(http2.ErrCodeNo), want: true},
+		"h2 INTERNAL_ERROR":    {abort: resetWith(http2.ErrCodeInternal), want: false},
+		"h2 connection closed": {abort: func(_ *http2.Framer, conn net.Conn) error { return conn.Close() }, want: true},
+	}
+	for name, tc := range testCases {
+		t.Run(name, func(t *testing.T) {
+			require := require.New(t)
+
+			started, bodyErrs, srv := newBodyReadServer(t, true)
+			fr, conn := startH2Upload(t, srv)
+			<-started
+			require.NoError(tc.abort(fr, conn))
+
+			bodyErr := receiveBodyErr(t, bodyErrs)
+			assert.Equal(t, tc.want, isDownstreamAbort(bodyErr), "error: %v", bodyErr)
+		})
+	}
+
+	for name, linger := range map[string]int{"http/1 connection closed": -1, "http/1 connection reset": 0} {
+		t.Run(name, func(t *testing.T) {
+			require := require.New(t)
+
+			started, bodyErrs, srv := newBodyReadServer(t, false)
+			conn, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", srv.Listener.Addr().String())
+			require.NoError(err)
+			_, err = fmt.Fprint(conn, "POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 100\r\n\r\npartial")
+			require.NoError(err)
+			<-started
+			require.NoError(conn.(*net.TCPConn).SetLinger(linger)) // 0 makes Close send a TCP reset
+			require.NoError(conn.Close())
+
+			bodyErr := receiveBodyErr(t, bodyErrs)
+			assert.True(t, isDownstreamAbort(bodyErr), "error: %v", bodyErr)
+		})
+	}
+}
+
+func TestForwardBodyReadError(t *testing.T) {
+	testCases := map[string]struct {
+		err        error
+		wantStatus int
+	}{
+		"downstream abort": {err: io.ErrUnexpectedEOF, wantStatus: StatusClientClosedRequest},
+		"other error":      {err: errors.New("boom"), wantStatus: http.StatusInternalServerError},
+	}
+	for name, tc := range testCases {
+		t.Run(name, func(t *testing.T) {
+			fwd := New(http.DefaultClient, "192.0.2.1:1", SchemeHTTP, UpstreamInference, slog.Default())
+			body := io.MultiReader(strings.NewReader("partial"), iotest.ErrReader(tc.err))
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", body)
+			resp := httptest.NewRecorder()
+
+			fwd.Forward(resp, req, NoRequestMutation, PassthroughResponseMapper)
+
+			assert.Equal(t, tc.wantStatus, resp.Code)
+		})
+	}
+}
+
+// newBodyReadServer reports when its handler starts and the handler's body read error.
+func newBodyReadServer(t *testing.T, h2 bool) (<-chan struct{}, <-chan error, *httptest.Server) {
+	t.Helper()
+	started := make(chan struct{}, 1)
+	bodyErrs := make(chan error, 1)
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		started <- struct{}{}
+		_, err := io.ReadAll(r.Body)
+		bodyErrs <- err
+	}))
+	if h2 {
+		srv.EnableHTTP2 = true
+		srv.StartTLS()
+	} else {
+		srv.Start()
+	}
+	t.Cleanup(srv.Close)
+	return started, bodyErrs, srv
+}
+
+func receiveBodyErr(t *testing.T, bodyErrs <-chan error) error {
+	t.Helper()
+	select {
+	case err := <-bodyErrs:
+		require.Error(t, err)
+		return err
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "timed out waiting for the request body read to fail")
+		return nil
+	}
+}
+
+// startH2Upload opens an HTTP/2 connection to srv on the frame level and starts a POST on stream 1
+// whose body stays incomplete.
+func startH2Upload(t *testing.T, srv *httptest.Server) (*http2.Framer, net.Conn) {
+	t.Helper()
+	require := require.New(t)
+
+	tlsConfig := srv.Client().Transport.(*http.Transport).TLSClientConfig.Clone()
+	tlsConfig.NextProtos = []string{http2.NextProtoTLS}
+	dialer := &tls.Dialer{Config: tlsConfig}
+	conn, err := dialer.DialContext(t.Context(), "tcp", srv.Listener.Addr().String())
+	require.NoError(err)
+	t.Cleanup(func() { _ = conn.Close() })
+	go func() { _, _ = io.Copy(io.Discard, conn) }()
+
+	_, err = io.WriteString(conn, http2.ClientPreface)
+	require.NoError(err)
+	fr := http2.NewFramer(conn, conn)
+	require.NoError(fr.WriteSettings())
+
+	var headers bytes.Buffer
+	enc := hpack.NewEncoder(&headers)
+	for _, f := range []hpack.HeaderField{
+		{Name: ":method", Value: http.MethodPost},
+		{Name: ":scheme", Value: "https"},
+		{Name: ":authority", Value: "localhost"},
+		{Name: ":path", Value: "/"},
+	} {
+		require.NoError(enc.WriteField(f))
+	}
+	require.NoError(fr.WriteHeaders(http2.HeadersFrameParam{
+		StreamID:      1,
+		BlockFragment: headers.Bytes(),
+		EndHeaders:    true,
+	}))
+	require.NoError(fr.WriteData(1, false, []byte("partial")))
+	return fr, conn
 }
 
 func TestForwardMutationErrorStatus(t *testing.T) {

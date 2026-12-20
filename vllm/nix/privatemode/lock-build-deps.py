@@ -13,7 +13,7 @@ import tomllib
 with open(sys.argv[1], "rb") as source:
     lock = tomllib.load(source)
 
-# uv was asked for CPython 3.12 / x86_64-manylinux and binary-only
+# uv was asked for CPython 3.14 / x86_64-manylinux and binary-only
 # distributions. Prefer its first wheel when both native and pure Python
 # wheels are available (protobuf currently publishes both).
 wheels = []

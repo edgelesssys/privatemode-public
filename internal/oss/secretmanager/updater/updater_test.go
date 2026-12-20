@@ -48,15 +48,15 @@ func TestUpdateSecret(t *testing.T) {
 				tc.customize(sut)
 			}
 
-			id, data, err := sut.UpdateSecret(t.Context(), auth.APIKey(""))
+			secret, err := sut.UpdateSecret(t.Context(), auth.APIKey(""))
 			assert := assert.New(t)
 			if tc.wantErr {
 				assert.Error(err)
 				return
 			}
 			assert.NoError(err)
-			assert.Equal("id", id)
-			assert.EqualValues("data", data)
+			assert.Equal("id", secret.ID)
+			assert.EqualValues("data", secret.Data)
 		})
 	}
 }
@@ -87,10 +87,9 @@ func TestUpdateSecretDeadline(t *testing.T) {
 				}
 				sut := New(&stubSecretClient{delay: tc.secretDelay}, &stubCAGetter{delay: tc.caDelay, err: tc.caErr}, logging.NewLogger(logging.DefaultFlagValue))
 				start := time.Now()
-				id, data, err := sut.UpdateSecret(ctx, auth.APIKey("test"))
+				secret, err := sut.UpdateSecret(ctx, auth.APIKey("test"))
 				assert.ErrorIs(t, err, context.DeadlineExceeded)
-				assert.Empty(t, id)
-				assert.Nil(t, data)
+				assert.Empty(t, secret)
 				assert.Equal(t, tc.wantDuration, time.Since(start))
 			})
 		})

@@ -5,6 +5,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -13,9 +14,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
+	"mime/multipart"
 	"net"
 	"net/http"
+	"net/url"
 	"runtime"
 	"strings"
 	"time"
@@ -52,6 +56,7 @@ const (
 type Server struct {
 	apiKey                       string
 	apiKeyFallback               APIKeyFallback
+	experimentalWebSearch        bool
 	timeoutRead                  time.Duration
 	timeoutReadHeader            time.Duration
 	timeoutWrite                 time.Duration
@@ -66,6 +71,8 @@ type Server struct {
 	dumpRequestsDir              string
 	corsAllowedOrigins           []string
 	clientID                     string
+	apiKeyCheckClient            *http.Client
+	apiKeyCheckURL               string
 	modelsDocument               *ModelsDocument
 }
 
@@ -74,6 +81,7 @@ type Opts struct {
 	APIEndpoint                  string
 	APIKey                       string
 	APIKeyFallback               APIKeyFallback
+	ExperimentalWebSearch        bool
 	ProtocolScheme               forwarder.ProtocolScheme
 	TimeoutRead                  time.Duration
 	TimeoutReadHeader            time.Duration
@@ -86,6 +94,7 @@ type Opts struct {
 	DumpRequestsDir              string
 	CORSAllowedOrigins           []string
 	ClientID                     string
+	CheckAPIKeyBeforeBody        bool
 	// ModelsDocument, if set, is served at the models endpoint instead of forwarding the request.
 	ModelsDocument *ModelsDocument
 }
@@ -110,9 +119,15 @@ func New(client *http.Client, sm secretManager, opts Opts, log *slog.Logger) *Se
 		opts.APIKeyFallback = APIKeyFallbackNever
 	}
 
+	var checkURL string
+	if opts.CheckAPIKeyBeforeBody {
+		checkURL = (&url.URL{Scheme: string(opts.ProtocolScheme), Host: opts.APIEndpoint, Path: constants.APIKeyCheckEndpoint}).String()
+	}
+
 	return &Server{
 		apiKey:                       opts.APIKey,
 		apiKeyFallback:               opts.APIKeyFallback,
+		experimentalWebSearch:        opts.ExperimentalWebSearch,
 		timeoutRead:                  opts.TimeoutRead,
 		timeoutReadHeader:            opts.TimeoutReadHeader,
 		timeoutWrite:                 opts.TimeoutWrite,
@@ -127,6 +142,8 @@ func New(client *http.Client, sm secretManager, opts Opts, log *slog.Logger) *Se
 		dumpRequestsDir:              opts.DumpRequestsDir,
 		corsAllowedOrigins:           opts.CORSAllowedOrigins,
 		clientID:                     opts.ClientID,
+		apiKeyCheckClient:            client,
+		apiKeyCheckURL:               checkURL,
 		modelsDocument:               opts.ModelsDocument,
 	}
 }
@@ -155,7 +172,11 @@ func (s *Server) GetHandler() http.Handler {
 			handler = middleware.DumpRequestAndResponse(handler, s.log, s.dumpRequestsDir)
 		}
 		// Bound body reads before dumping, secret management, or forwarding.
-		return limitRequestBody(handler)
+		handler = limitRequestBody(handler)
+		if s.apiKeyCheckURL != "" {
+			handler = s.authenticateBeforeReadingBody(handler)
+		}
+		return handler
 	}
 	mux := http.NewServeMux()
 	mux.Handle("POST "+constants.OpenAIChatCompletionsEndpoint, api(s.chatRequestHandler))
@@ -186,6 +207,96 @@ func (s *Server) GetHandler() http.Handler {
 	handler = addRequestID(handler)
 
 	return handler
+}
+
+func (s *Server) authenticateBeforeReadingBody(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		status := s.checkAPIKey(r)
+		if status == http.StatusNoContent {
+			next.ServeHTTP(w, r)
+			return
+		}
+
+		// An HTTP/1.x server normally drains unread bytes to reuse the connection.
+		// Send the rejection without waiting for the client to finish uploading.
+		if r.ProtoMajor == 1 && r.ContentLength != 0 {
+			w.Header().Set("Connection", "close")
+			_ = http.NewResponseController(w).SetReadDeadline(time.Now())
+		}
+		switch status {
+		case http.StatusUnauthorized:
+			forwarder.HTTPError(w, r, status, "missing, invalid, or expired Bearer API key")
+		case forwarder.StatusClientClosedRequest:
+			w.WriteHeader(status)
+		default:
+			forwarder.HTTPError(w, r, status, "API key check unavailable")
+		}
+	})
+}
+
+// checkAPIKey returns 204 if the request's effective API key is valid, or the status to reject it with.
+func (s *Server) checkAPIKey(r *http.Request) int {
+	header := http.Header{"Authorization": {r.Header.Get("Authorization")}}
+	s.applyAPIKeyFallback(header)
+	key, err := auth.GetAuth(auth.Bearer, header)
+	if err != nil || key == "" {
+		return http.StatusUnauthorized
+	}
+
+	start := time.Now()
+	valid, err := s.requestAPIKeyCheck(r.Context(), key)
+	status := http.StatusUnauthorized
+	if valid {
+		status = http.StatusNoContent
+	}
+	level := slog.LevelInfo
+	var errAttr slog.Attr // omitted from the log if empty
+	if err != nil {
+		errAttr = slog.Any("error", err)
+		if r.Context().Err() != nil {
+			status = forwarder.StatusClientClosedRequest
+		} else {
+			status = http.StatusServiceUnavailable
+			level = slog.LevelError
+		}
+	}
+	s.log.LogAttrs(
+		r.Context(), level, "API key check completed",
+		slog.Int("status", status),
+		slog.Duration("duration", time.Since(start)),
+		errAttr,
+	)
+	return status
+}
+
+// requestAPIKeyCheck asks the API gateway whether key is valid.
+func (s *Server) requestAPIKeyCheck(ctx context.Context, key string) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.apiKeyCheckURL, nil)
+	if err != nil {
+		return false, fmt.Errorf("creating request: %w", err)
+	}
+	auth.APIKey(key).Apply(req.Header)
+	requestID, _ := requestid.FromContext(ctx)
+	req.Header.Set(requestid.UserHeader, "proxy_"+requestID)
+	resp, err := s.apiKeyCheckClient.Do(req)
+	if err != nil && ctx.Err() == nil {
+		// The load balancer or a gateway can drop a pooled connection. Go does not replay a POST.
+		resp, err = s.apiKeyCheckClient.Do(req)
+	}
+	if err != nil {
+		return false, fmt.Errorf("performing request: %w", err)
+	}
+	_ = resp.Body.Close()
+	switch resp.StatusCode {
+	case http.StatusNoContent:
+		return true, nil
+	case http.StatusUnauthorized:
+		return false, nil
+	default:
+		return false, fmt.Errorf("unexpected response status %d", resp.StatusCode)
+	}
 }
 
 func limitRequestBody(next http.Handler) http.Handler {
@@ -230,6 +341,7 @@ func (s *Server) forwardEncrypted(
 	requestMutator forwarder.RequestMutator,
 ) {
 	var ce *encbody.ClientExchange
+	var secret secretmanager.Secret
 	ctx := r.Context()
 	// request ID is always stored in context by middleware
 	requestID, _ := requestid.FromContext(ctx)
@@ -256,7 +368,8 @@ func (s *Server) forwardEncrypted(
 	}
 
 	fullRequestMutator := func(req *http.Request) error {
-		secret, err := s.sm.LatestSecret(req.Context())
+		var err error
+		secret, err = s.sm.LatestSecret(req.Context())
 		if err != nil {
 			return fmt.Errorf("getting latest secret: %w", err)
 		}
@@ -288,6 +401,9 @@ func (s *Server) forwardEncrypted(
 
 	fullResponseMapper := func(resp *http.Response) (forwarder.Response, error) {
 		logging.AddSummaryAttrs(ctx, "backendRequestID", requestid.FromHeader(resp.Header))
+		stripUpstreamInferenceHeaders(resp.Header)
+		w.Header().Set(constants.PrivatemodeSecretIDHeader, secret.ID)
+		w.Header().Set(constants.PrivatemodeManifestDigestHeader, secret.ManifestDigest)
 
 		dsResp, err := ce.DecryptResponse(resp, constants.MaxEncryptedFrameSize)
 		if err != nil {
@@ -325,7 +441,58 @@ func modelFromRequest(req *http.Request) (string, error) {
 	return msg.Model, nil
 }
 
+// modelFromFormRequest returns the first "model" field of a multipart form request.
+// It reads the form part by part, so that file contents are skipped instead of being copied.
+func modelFromFormRequest(req *http.Request) (string, error) {
+	body, err := persist.ReadBodyUnlimited(req)
+	if err != nil {
+		return "", fmt.Errorf("reading request: %w", err)
+	}
+
+	boundary, err := forwarder.ParseFormDataBoundary(req.Header.Get("Content-Type"))
+	if err != nil {
+		return "", forwarder.NewError("parsing Content-Type header", err, http.StatusBadRequest)
+	}
+
+	reader := multipart.NewReader(bytes.NewReader(body), boundary)
+	for {
+		part, err := reader.NextPart()
+		// NextPart returns a bare io.EOF at the end of the form and wraps it if a part's content is cut off.
+		if err == io.EOF { //nolint:errorlint
+			return "", forwarder.NewError("validating request", errors.New("no model specified in request"), http.StatusBadRequest)
+		}
+		if err != nil {
+			return "", forwarder.NewError("parsing multipart form", err, http.StatusBadRequest)
+		}
+		if part.FormName() != "model" || part.FileName() != "" {
+			continue
+		}
+
+		modelName, err := io.ReadAll(part)
+		if err != nil {
+			return "", forwarder.NewError("parsing multipart form", err, http.StatusBadRequest)
+		}
+		if len(modelName) == 0 {
+			return "", forwarder.NewError("validating request", errors.New("no model specified in request"), http.StatusBadRequest)
+		}
+		return string(modelName), nil
+	}
+}
+
 func (s *Server) chatRequestHandler(w http.ResponseWriter, r *http.Request) {
+	body, err := persist.ReadBodyUnlimited(r)
+	if err != nil {
+		forwarder.HTTPError(w, r, http.StatusBadRequest, "failed to read request body")
+		return
+	}
+	if gjson.GetBytes(body, "web_search_options").Exists() {
+		s.webSearchChat(w, r, body)
+		return
+	}
+	s.forwardChat(w, r)
+}
+
+func (s *Server) forwardChat(w http.ResponseWriter, r *http.Request) {
 	s.forwardEncrypted(w, r, func(req *http.Request) error {
 		cacheSalt := s.defaultCacheSalt
 		if cacheSalt == "" && s.promptCacheSaltFromAPIKey {
@@ -372,29 +539,10 @@ func (s *Server) embeddingsHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) transcriptionsHandler(w http.ResponseWriter, r *http.Request) {
-	modelExtractor := func(req *http.Request) (string, error) {
-		clonedReq, err := persist.CloneRequestUnlimited(req)
-		if err != nil {
-			return "", fmt.Errorf("reading request: %w", err)
-		}
-
-		if err := clonedReq.ParseMultipartForm(constants.MaxFileSizeBytes); err != nil {
-			return "", forwarder.NewError("parsing multipart form", err, http.StatusBadRequest)
-		}
-		defer func() { _ = clonedReq.MultipartForm.RemoveAll() }()
-
-		modelName := clonedReq.PostFormValue("model")
-		if len(modelName) == 0 {
-			return "", forwarder.NewError("validating request", errors.New("no model specified in request"), http.StatusBadRequest)
-		}
-
-		return modelName, nil
-	}
-
 	s.forwardEncrypted(
 		w, r,
 		forwarder.RequestMutatorChain(
-			mutators.ModelHeaderInjector(modelExtractor),
+			mutators.ModelHeaderInjector(modelFromFormRequest),
 			mutators.ContentLengthTokensInjector,
 		),
 	)
@@ -416,21 +564,34 @@ func (s *Server) forwardUnencrypted(w http.ResponseWriter, r *http.Request) {
 	s.forwarder.Forward(
 		w, r,
 		forwarder.NoRequestMutation,
-		forwarder.PassthroughResponseMapper,
+		func(resp *http.Response) (forwarder.Response, error) {
+			stripUpstreamInferenceHeaders(resp.Header)
+			return forwarder.PassthroughResponseMapper(resp)
+		},
 	)
+}
+
+// Only the local exchange determines the secret and manifest reported to the client.
+func stripUpstreamInferenceHeaders(h http.Header) {
+	h.Del(constants.PrivatemodeSecretIDHeader)
+	h.Del(constants.PrivatemodeManifestDigestHeader)
 }
 
 // setStaticRequestHeaders sets static headers for the request. These are the header values
 // that are guaranteed to be immutable over a request's lifetime.
 func (s *Server) setStaticRequestHeaders(r *http.Request) {
-	if s.apiKeyFallback == APIKeyFallbackAlways ||
-		(s.apiKeyFallback == APIKeyFallbackIfPlaceholder && r.Header.Get("Authorization") == "Bearer placeholder") {
-		r.Header.Set("Authorization", fmt.Sprintf("%s %s", auth.Bearer, s.apiKey))
-	}
+	s.applyAPIKeyFallback(r.Header)
 	r.Header.Set(constants.PrivatemodeVersionHeader, constants.Version())
 	r.Header.Set(constants.PrivatemodeOSHeader, runtime.GOOS)
 	r.Header.Set(constants.PrivatemodeArchitectureHeader, runtime.GOARCH)
 	r.Header.Set(constants.PrivatemodeClientHeader, s.clientID)
+}
+
+func (s *Server) applyAPIKeyFallback(header http.Header) {
+	if s.apiKeyFallback == APIKeyFallbackAlways ||
+		(s.apiKeyFallback == APIKeyFallbackIfPlaceholder && header.Get("Authorization") == "Bearer placeholder") {
+		auth.APIKey(s.apiKey).Apply(header)
+	}
 }
 
 // ocspPolicyHeaders builds the authenticated policy metadata for an inference request.

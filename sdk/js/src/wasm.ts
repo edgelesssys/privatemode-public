@@ -221,11 +221,13 @@ function ensureHashMatchesLoaded(expectedHash?: string): void {
  * authentication, endpoint, manifest, and secret state, so multiple SDK
  * instances cannot overwrite each other's configuration.
  */
-export function createWasmClient(): WasmClient {
+export function createWasmClient(experimentalWebSearch = false): WasmClient {
   ensureInitialized();
   const factory = (globalThis as Record<string, unknown>)
-    .createPrivatemodeClient as () => WasmClientExports;
-  return new WasmClient(factory());
+    .createPrivatemodeClient as (
+    experimentalWebSearch: boolean,
+  ) => WasmClientExports;
+  return new WasmClient(factory(experimentalWebSearch));
 }
 
 /** A state-isolated client handle exported by the Go Wasm module. */

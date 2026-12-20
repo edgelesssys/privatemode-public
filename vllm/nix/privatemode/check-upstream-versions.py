@@ -4,7 +4,8 @@ The Nix image resolves its Python dependencies from the vLLM wheel's metadata
 instead of running upstream's Dockerfile. Upstream's image can still ship other
 versions, such as the NCCL that its Dockerfile installs over Torch's pin. This
 check fails when runtime-wheels.json differs from an exact pin in upstream's
-CUDA requirements or from a Dockerfile version the lock covers, or when the
+CUDA requirements (a KV connector pin only if the lock ships that connector)
+or from a Dockerfile version the lock covers, or when the
 Dockerfile has an argument whose value upstream-versions.json has not reviewed.
 The Dockerfile's arguments are read from docker/versions.json.
 
@@ -21,8 +22,12 @@ REQUIREMENTS = (
     "requirements/cuda.txt",
     "requirements/kv_connectors.txt",
 )
+# Upstream's default image installs no KV connectors (INSTALL_KV_CONNECTORS),
+# and update-runtime-lock.py adds only NIXL. A pin here counts only for a
+# package the lock ships.
+OPTIONAL_REQUIREMENTS = ("requirements/kv_connectors.txt",)
 # The target of update-runtime-lock.py's resolution.
-PYTHON = "3.12"
+PYTHON = "3.14"
 MARKER_ENVIRONMENT = {
     "platform_machine": "x86_64",
     "platform_system": "Linux",
@@ -135,6 +140,8 @@ def problems(root):
     reviewed = json.loads((package / "upstream-versions.json").read_text())
     for path, name, pinned in requirement_pins(root):
         locked = lock.get(canonical(name))
+        if locked is None and path in OPTIONAL_REQUIREMENTS:
+            continue
         if locked is None or release(locked) != release(pinned):
             yield f"{path} pins {name}=={pinned}, the lock has {locked or 'none'}"
 

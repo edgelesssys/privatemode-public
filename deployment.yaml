@@ -2,9 +2,9 @@ apiVersion: apps/v1
 kind: StatefulSet
 metadata:
   name: secret-service
-  namespace: continuum-f5ee7a
+  namespace: continuum-689d49
   labels:
-    app.kubernetes.io/instance: 'f5ee7a'
+    app.kubernetes.io/instance: '689d49'
 spec:
   replicas: 3
   serviceName: secret-service-headless
@@ -15,14 +15,14 @@ spec:
     metadata:
       labels:
         app: secret-service
-        app.kubernetes.io/instance: 'f5ee7a'
+        app.kubernetes.io/instance: '689d49'
         privatemode.edgeless.systems/environment: 'production'
         privatemode.edgeless.systems/delete-when: coordinator-recovered
     spec:
       runtimeClassName: contrast-cc
       containers:
         - name: secret-service
-          image: 'ghcr.io/edgelesssys/privatemode/secret-service:v1.68.0@sha256:0c1b82bdc41b03b16d759290a260d21db5083299a5ff7f5c61f7a717bf8ff4fb'
+          image: 'ghcr.io/edgelesssys/privatemode/secret-service:v1.69.0@sha256:ec6815ca48f2a736dea8f4f5eee5b9ced8afe2c06821a9d0645018ab74440829'
           resources:
             requests:
               memory: 2Gi
@@ -32,7 +32,7 @@ spec:
           args:
             - |
               exec /bin/secret-service \
-                --k8s-namespace=continuum-f5ee7a \
+                --k8s-namespace=continuum-689d49 \
                 $([ "${HOSTNAME##*-}" = "0" ] && echo "--may-bootstrap") \
                 --etcd-server-cert=/contrast/tls-config/certChain.pem \
                 --etcd-server-key=/contrast/tls-config/key.pem \
@@ -66,10 +66,10 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: workload-deepseek-ocr-2
-  namespace: continuum-f5ee7a
+  namespace: continuum-689d49
   labels:
     app: workload-deepseek-ocr-2
-    app.kubernetes.io/instance: 'f5ee7a'
+    app.kubernetes.io/instance: '689d49'
 spec:
   replicas: 1
   selector:
@@ -79,7 +79,7 @@ spec:
     metadata:
       labels:
         app: workload-deepseek-ocr-2
-        app.kubernetes.io/instance: 'f5ee7a'
+        app.kubernetes.io/instance: '689d49'
         privatemode.edgeless.systems/environment: 'production'
         privatemode.edgeless.systems/delete-when: coordinator-recovered
         privatemode.edgeless.systems/workload: ""
@@ -92,7 +92,7 @@ spec:
       runtimeClassName: contrast-cc-metal-qemu-snp-gpu
       initContainers:
         - name: kernel-log
-          image: ghcr.io/edgelesssys/privatemode/kernel-log:v1.68.0@sha256:6cbe4a8798185eb59fb5f5346e9feca50d9a9f2fd051c004a79e8c72a91eae56
+          image: ghcr.io/edgelesssys/privatemode/kernel-log:v1.69.0@sha256:c5342a088be43789f9b94c658755f2003c62e5698d3061e16f64d2cea6548b31
           restartPolicy: Always
           securityContext:
             allowPrivilegeEscalation: false
@@ -111,7 +111,7 @@ spec:
               mountPath: /var/run/continuum
             - mountPath: /contrast
               name: contrast-secrets
-          image: ghcr.io/edgelesssys/privatemode/attestation-agent:v1.68.0@sha256:2c708129e16a971064e85a9b3b72fa8afc6ac4eda21c54ddd868f509a0c5481d
+          image: ghcr.io/edgelesssys/privatemode/attestation-agent:v1.69.0@sha256:cd7b93030aae79ba875bb4d879ca86afff70c314c230fb8fbb01ef987adf6df7
           env:
             - name: NVIDIA_VISIBLE_DEVICES
               value: "all"
@@ -128,7 +128,7 @@ spec:
               add:
                 - SYS_ADMIN
         - name: disk-mounter-deepseek-ocr-2-0
-          image: ghcr.io/edgelesssys/privatemode/disk-mounter:v1.68.0@sha256:717bb54382c8babbed1042faba8c9b4d1333acbd6a2532218188fc50a9ea73fb
+          image: ghcr.io/edgelesssys/privatemode/disk-mounter:v1.69.0@sha256:717bb54382c8babbed1042faba8c9b4d1333acbd6a2532218188fc50a9ea73fb
           command:
             - /bin/sh
             - -ec
@@ -155,7 +155,7 @@ spec:
               devicePath: /dev/modelweights-deepseek-ocr-2-0
       containers:
         - name: workload-deepseek-ocr-2-0
-          image: ghcr.io/edgelesssys/vllm:v0.34.0-nix-2677d77f63@sha256:a8715bda53aab38bad73d2ab0b705cb6ce03e79fc82eb95ce907b0dae7d25f7e
+          image: ghcr.io/edgelesssys/vllm:v0.35.0-nix-758c04bc78@sha256:7521252f0c90f990410becd59c3293e9782b7a7f52242b70c50804761ffd467f
           securityContext:
             readOnlyRootFilesystem: true
             runAsUser: 0
@@ -280,7 +280,7 @@ spec:
               memory: 64Gi
               "nvidia.com/GH100_H100_PCIE": 1
         - name: inference-proxy-deepseek-ocr-2-0
-          image: ghcr.io/edgelesssys/privatemode/inference-proxy:v1.68.0@sha256:64a267f4810eb5d525936d8671e17a7bd571ebefc52b5662ef76b693474f31a5
+          image: ghcr.io/edgelesssys/privatemode/inference-proxy:v1.69.0@sha256:21cdb0637d1a01d72abad53cf6153baa6789ab375f5a2ee57af0140f27d011a0
           ports:
             - containerPort: 8085
             - containerPort: 8185
@@ -299,7 +299,7 @@ spec:
             - '--workload-reachability-url=http://127.0.0.1:8000/v1/models'
             - '--workload-start-marker=/var/run/workload-marker/deepseek-ocr-2-0'
             - '--workload-metrics=http://127.0.0.1:8000/metrics'
-            - '--secret-svc-address=secret-service-internal.continuum-f5ee7a.svc.cluster.local'
+            - '--secret-svc-address=secret-service-internal.continuum-689d49.svc.cluster.local'
             - '--etcd-member-cert=/contrast/tls-config/certChain.pem'
             - '--etcd-member-key=/contrast/tls-config/key.pem'
             - '--etcd-ca=/contrast/tls-config/mesh-ca.pem'
@@ -307,7 +307,7 @@ spec:
             - '--identity-key-path=/var/run/secrets/identity/tls.key'
             - '--identity-ca-path=/var/run/secrets/identity/ca.crt'
             - '--workload-tasks=generate,vision'
-            - '--usage-collector-endpoint=usage-collector.continuum-f5ee7a.svc.cluster.local:3000'
+            - '--usage-collector-endpoint=usage-collector.continuum-689d49.svc.cluster.local:3000'
             - '--otlp-traces-endpoint=continuum-infra-monitoring-alloy.continuum-infra.svc.cluster.local:4317'
             - '--trace-listen-port=4317'
           readinessProbe:
@@ -381,10 +381,10 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: workload-deepseek-v4-1-flash
-  namespace: continuum-f5ee7a
+  namespace: continuum-689d49
   labels:
     app: workload-deepseek-v4-1-flash
-    app.kubernetes.io/instance: 'f5ee7a'
+    app.kubernetes.io/instance: '689d49'
 spec:
   replicas: 1
   selector:
@@ -394,7 +394,7 @@ spec:
     metadata:
       labels:
         app: workload-deepseek-v4-1-flash
-        app.kubernetes.io/instance: 'f5ee7a'
+        app.kubernetes.io/instance: '689d49'
         privatemode.edgeless.systems/environment: 'production'
         privatemode.edgeless.systems/delete-when: coordinator-recovered
         privatemode.edgeless.systems/workload: ""
@@ -407,7 +407,7 @@ spec:
       runtimeClassName: contrast-cc-metal-qemu-tdx-gpu
       initContainers:
         - name: kernel-log
-          image: ghcr.io/edgelesssys/privatemode/kernel-log:v1.68.0@sha256:6cbe4a8798185eb59fb5f5346e9feca50d9a9f2fd051c004a79e8c72a91eae56
+          image: ghcr.io/edgelesssys/privatemode/kernel-log:v1.69.0@sha256:c5342a088be43789f9b94c658755f2003c62e5698d3061e16f64d2cea6548b31
           restartPolicy: Always
           securityContext:
             allowPrivilegeEscalation: false
@@ -426,7 +426,7 @@ spec:
               mountPath: /var/run/continuum
             - mountPath: /contrast
               name: contrast-secrets
-          image: ghcr.io/edgelesssys/privatemode/attestation-agent:v1.68.0@sha256:2c708129e16a971064e85a9b3b72fa8afc6ac4eda21c54ddd868f509a0c5481d
+          image: ghcr.io/edgelesssys/privatemode/attestation-agent:v1.69.0@sha256:cd7b93030aae79ba875bb4d879ca86afff70c314c230fb8fbb01ef987adf6df7
           env:
             - name: NVIDIA_VISIBLE_DEVICES
               value: "all"
@@ -443,7 +443,7 @@ spec:
               add:
                 - SYS_ADMIN
         - name: disk-mounter-deepseek-v4-1-flash-0
-          image: ghcr.io/edgelesssys/privatemode/disk-mounter:v1.68.0@sha256:717bb54382c8babbed1042faba8c9b4d1333acbd6a2532218188fc50a9ea73fb
+          image: ghcr.io/edgelesssys/privatemode/disk-mounter:v1.69.0@sha256:717bb54382c8babbed1042faba8c9b4d1333acbd6a2532218188fc50a9ea73fb
           command:
             - /bin/sh
             - -ec
@@ -472,7 +472,7 @@ spec:
               devicePath: /dev/modelweights-deepseek-v4.1-flash-0
       containers:
         - name: workload-deepseek-v4-1-flash-0
-          image: ghcr.io/edgelesssys/vllm:v0.34.0-nix-2677d77f63@sha256:a8715bda53aab38bad73d2ab0b705cb6ce03e79fc82eb95ce907b0dae7d25f7e
+          image: ghcr.io/edgelesssys/vllm:v0.35.0-nix-758c04bc78@sha256:7521252f0c90f990410becd59c3293e9782b7a7f52242b70c50804761ffd467f
           securityContext:
             readOnlyRootFilesystem: true
             runAsUser: 0
@@ -595,7 +595,7 @@ spec:
             - '--mm-hasher-algorithm=sha256'
             - '--tensor-parallel-size=2'
             - '--gpu-memory-utilization=0.1'
-            - '--kv-cache-memory-bytes=40g'
+            - '--kv-cache-memory-bytes=36g'
             - '--max-num-seqs=400'
             - '--max-num-batched-tokens=8192'
             - '--max-model-len=1048576'
@@ -618,6 +618,9 @@ spec:
             - '4096'
             - '--override-generation-config'
             - '{"max_new_tokens": 131072}'
+            - '--speculative-config'
+            - '{"method": "dspark", "num_speculative_tokens": 4, "draft_sample_method": "probabilistic"}'
+            - '--disable-flashinfer-autotune'
             - '--otlp-traces-endpoint=grpc://127.0.0.1:4317'
             - '--served-model-name'
             - 'deepseek-v4.1-flash'
@@ -645,7 +648,7 @@ spec:
               memory: 160Gi
               "nvidia.com/GB110_B300_SXM6_AC": 2
         - name: inference-proxy-deepseek-v4-1-flash-0
-          image: ghcr.io/edgelesssys/privatemode/inference-proxy:v1.68.0@sha256:64a267f4810eb5d525936d8671e17a7bd571ebefc52b5662ef76b693474f31a5
+          image: ghcr.io/edgelesssys/privatemode/inference-proxy:v1.69.0@sha256:21cdb0637d1a01d72abad53cf6153baa6789ab375f5a2ee57af0140f27d011a0
           ports:
             - containerPort: 8085
             - containerPort: 8185
@@ -664,7 +667,7 @@ spec:
             - '--workload-reachability-url=http://127.0.0.1:8000/v1/models'
             - '--workload-start-marker=/var/run/workload-marker/deepseek-v4-1-flash-0'
             - '--workload-metrics=http://127.0.0.1:8000/metrics'
-            - '--secret-svc-address=secret-service-internal.continuum-f5ee7a.svc.cluster.local'
+            - '--secret-svc-address=secret-service-internal.continuum-689d49.svc.cluster.local'
             - '--etcd-member-cert=/contrast/tls-config/certChain.pem'
             - '--etcd-member-key=/contrast/tls-config/key.pem'
             - '--etcd-ca=/contrast/tls-config/mesh-ca.pem'
@@ -673,7 +676,7 @@ spec:
             - '--identity-ca-path=/var/run/secrets/identity/ca.crt'
             - '--workload-tasks=generate,tool_calling,vision'
             - '--enforce-watermarking'
-            - '--usage-collector-endpoint=usage-collector.continuum-f5ee7a.svc.cluster.local:3000'
+            - '--usage-collector-endpoint=usage-collector.continuum-689d49.svc.cluster.local:3000'
             - '--otlp-traces-endpoint=continuum-infra-monitoring-alloy.continuum-infra.svc.cluster.local:4317'
             - '--trace-listen-port=4317'
           readinessProbe:
@@ -753,10 +756,10 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: workload-glm-5-3
-  namespace: continuum-f5ee7a
+  namespace: continuum-689d49
   labels:
     app: workload-glm-5-3
-    app.kubernetes.io/instance: 'f5ee7a'
+    app.kubernetes.io/instance: '689d49'
 spec:
   replicas: 1
   selector:
@@ -766,7 +769,7 @@ spec:
     metadata:
       labels:
         app: workload-glm-5-3
-        app.kubernetes.io/instance: 'f5ee7a'
+        app.kubernetes.io/instance: '689d49'
         privatemode.edgeless.systems/environment: 'production'
         privatemode.edgeless.systems/delete-when: coordinator-recovered
         privatemode.edgeless.systems/workload: ""
@@ -779,7 +782,7 @@ spec:
       runtimeClassName: contrast-cc-metal-qemu-tdx-gpu
       initContainers:
         - name: kernel-log
-          image: ghcr.io/edgelesssys/privatemode/kernel-log:v1.68.0@sha256:6cbe4a8798185eb59fb5f5346e9feca50d9a9f2fd051c004a79e8c72a91eae56
+          image: ghcr.io/edgelesssys/privatemode/kernel-log:v1.69.0@sha256:c5342a088be43789f9b94c658755f2003c62e5698d3061e16f64d2cea6548b31
           restartPolicy: Always
           securityContext:
             allowPrivilegeEscalation: false
@@ -798,7 +801,7 @@ spec:
               mountPath: /var/run/continuum
             - mountPath: /contrast
               name: contrast-secrets
-          image: ghcr.io/edgelesssys/privatemode/attestation-agent:v1.68.0@sha256:2c708129e16a971064e85a9b3b72fa8afc6ac4eda21c54ddd868f509a0c5481d
+          image: ghcr.io/edgelesssys/privatemode/attestation-agent:v1.69.0@sha256:cd7b93030aae79ba875bb4d879ca86afff70c314c230fb8fbb01ef987adf6df7
           env:
             - name: NVIDIA_VISIBLE_DEVICES
               value: "all"
@@ -815,7 +818,7 @@ spec:
               add:
                 - SYS_ADMIN
         - name: disk-mounter-glm-5-3-0
-          image: ghcr.io/edgelesssys/privatemode/disk-mounter:v1.68.0@sha256:717bb54382c8babbed1042faba8c9b4d1333acbd6a2532218188fc50a9ea73fb
+          image: ghcr.io/edgelesssys/privatemode/disk-mounter:v1.69.0@sha256:717bb54382c8babbed1042faba8c9b4d1333acbd6a2532218188fc50a9ea73fb
           command:
             - /bin/sh
             - -ec
@@ -844,7 +847,7 @@ spec:
               devicePath: /dev/modelweights-glm-5.3-0
       containers:
         - name: workload-glm-5-3-0
-          image: ghcr.io/edgelesssys/vllm:v0.34.0-nix-2677d77f63@sha256:a8715bda53aab38bad73d2ab0b705cb6ce03e79fc82eb95ce907b0dae7d25f7e
+          image: ghcr.io/edgelesssys/vllm:v0.35.0-nix-758c04bc78@sha256:7521252f0c90f990410becd59c3293e9782b7a7f52242b70c50804761ffd467f
           securityContext:
             readOnlyRootFilesystem: true
             runAsUser: 0
@@ -999,6 +1002,8 @@ spec:
             - '--enable-ep-weight-filter'
             - '--decode-context-parallel-size'
             - '4'
+            - '--attention-config'
+            - '{"sparse_mla_shard_q": false}'
             - '--chat-template-content-format'
             - 'string'
             - '--api-server-count'
@@ -1037,7 +1042,7 @@ spec:
               memory: 320Gi
               "nvidia.com/GB100_B200": 4
         - name: inference-proxy-glm-5-3-0
-          image: ghcr.io/edgelesssys/privatemode/inference-proxy:v1.68.0@sha256:64a267f4810eb5d525936d8671e17a7bd571ebefc52b5662ef76b693474f31a5
+          image: ghcr.io/edgelesssys/privatemode/inference-proxy:v1.69.0@sha256:21cdb0637d1a01d72abad53cf6153baa6789ab375f5a2ee57af0140f27d011a0
           ports:
             - containerPort: 8085
             - containerPort: 8185
@@ -1056,7 +1061,7 @@ spec:
             - '--workload-reachability-url=http://127.0.0.1:8000/v1/models'
             - '--workload-start-marker=/var/run/workload-marker/glm-5-3-0'
             - '--workload-metrics=http://127.0.0.1:8000/metrics'
-            - '--secret-svc-address=secret-service-internal.continuum-f5ee7a.svc.cluster.local'
+            - '--secret-svc-address=secret-service-internal.continuum-689d49.svc.cluster.local'
             - '--etcd-member-cert=/contrast/tls-config/certChain.pem'
             - '--etcd-member-key=/contrast/tls-config/key.pem'
             - '--etcd-ca=/contrast/tls-config/mesh-ca.pem'
@@ -1065,7 +1070,7 @@ spec:
             - '--identity-ca-path=/var/run/secrets/identity/ca.crt'
             - '--workload-tasks=generate,tool_calling'
             - '--enforce-watermarking'
-            - '--usage-collector-endpoint=usage-collector.continuum-f5ee7a.svc.cluster.local:3000'
+            - '--usage-collector-endpoint=usage-collector.continuum-689d49.svc.cluster.local:3000'
             - '--otlp-traces-endpoint=continuum-infra-monitoring-alloy.continuum-infra.svc.cluster.local:4317'
             - '--trace-listen-port=4317'
           readinessProbe:
@@ -1145,10 +1150,10 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: workload-glm-5-3-flash
-  namespace: continuum-f5ee7a
+  namespace: continuum-689d49
   labels:
     app: workload-glm-5-3-flash
-    app.kubernetes.io/instance: 'f5ee7a'
+    app.kubernetes.io/instance: '689d49'
 spec:
   replicas: 1
   selector:
@@ -1158,7 +1163,7 @@ spec:
     metadata:
       labels:
         app: workload-glm-5-3-flash
-        app.kubernetes.io/instance: 'f5ee7a'
+        app.kubernetes.io/instance: '689d49'
         privatemode.edgeless.systems/environment: 'production'
         privatemode.edgeless.systems/delete-when: coordinator-recovered
         privatemode.edgeless.systems/workload: ""
@@ -1171,7 +1176,7 @@ spec:
       runtimeClassName: contrast-cc-metal-qemu-tdx-gpu
       initContainers:
         - name: kernel-log
-          image: ghcr.io/edgelesssys/privatemode/kernel-log:v1.68.0@sha256:6cbe4a8798185eb59fb5f5346e9feca50d9a9f2fd051c004a79e8c72a91eae56
+          image: ghcr.io/edgelesssys/privatemode/kernel-log:v1.69.0@sha256:c5342a088be43789f9b94c658755f2003c62e5698d3061e16f64d2cea6548b31
           restartPolicy: Always
           securityContext:
             allowPrivilegeEscalation: false
@@ -1190,7 +1195,7 @@ spec:
               mountPath: /var/run/continuum
             - mountPath: /contrast
               name: contrast-secrets
-          image: ghcr.io/edgelesssys/privatemode/attestation-agent:v1.68.0@sha256:2c708129e16a971064e85a9b3b72fa8afc6ac4eda21c54ddd868f509a0c5481d
+          image: ghcr.io/edgelesssys/privatemode/attestation-agent:v1.69.0@sha256:cd7b93030aae79ba875bb4d879ca86afff70c314c230fb8fbb01ef987adf6df7
           env:
             - name: NVIDIA_VISIBLE_DEVICES
               value: "all"
@@ -1207,7 +1212,7 @@ spec:
               add:
                 - SYS_ADMIN
         - name: disk-mounter-glm-5-3-flash-0
-          image: ghcr.io/edgelesssys/privatemode/disk-mounter:v1.68.0@sha256:717bb54382c8babbed1042faba8c9b4d1333acbd6a2532218188fc50a9ea73fb
+          image: ghcr.io/edgelesssys/privatemode/disk-mounter:v1.69.0@sha256:717bb54382c8babbed1042faba8c9b4d1333acbd6a2532218188fc50a9ea73fb
           command:
             - /bin/sh
             - -ec
@@ -1236,7 +1241,7 @@ spec:
               devicePath: /dev/modelweights-glm-5.3-flash-0
       containers:
         - name: workload-glm-5-3-flash-0
-          image: ghcr.io/edgelesssys/vllm:v0.34.0-nix-2677d77f63@sha256:a8715bda53aab38bad73d2ab0b705cb6ce03e79fc82eb95ce907b0dae7d25f7e
+          image: ghcr.io/edgelesssys/vllm:v0.35.0-nix-758c04bc78@sha256:7521252f0c90f990410becd59c3293e9782b7a7f52242b70c50804761ffd467f
           securityContext:
             readOnlyRootFilesystem: true
             runAsUser: 0
@@ -1421,7 +1426,7 @@ spec:
               memory: 320Gi
               "nvidia.com/GB100_B200": 2
         - name: inference-proxy-glm-5-3-flash-0
-          image: ghcr.io/edgelesssys/privatemode/inference-proxy:v1.68.0@sha256:64a267f4810eb5d525936d8671e17a7bd571ebefc52b5662ef76b693474f31a5
+          image: ghcr.io/edgelesssys/privatemode/inference-proxy:v1.69.0@sha256:21cdb0637d1a01d72abad53cf6153baa6789ab375f5a2ee57af0140f27d011a0
           ports:
             - containerPort: 8085
             - containerPort: 8185
@@ -1440,7 +1445,7 @@ spec:
             - '--workload-reachability-url=http://127.0.0.1:8000/v1/models'
             - '--workload-start-marker=/var/run/workload-marker/glm-5-3-flash-0'
             - '--workload-metrics=http://127.0.0.1:8000/metrics'
-            - '--secret-svc-address=secret-service-internal.continuum-f5ee7a.svc.cluster.local'
+            - '--secret-svc-address=secret-service-internal.continuum-689d49.svc.cluster.local'
             - '--etcd-member-cert=/contrast/tls-config/certChain.pem'
             - '--etcd-member-key=/contrast/tls-config/key.pem'
             - '--etcd-ca=/contrast/tls-config/mesh-ca.pem'
@@ -1449,7 +1454,7 @@ spec:
             - '--identity-ca-path=/var/run/secrets/identity/ca.crt'
             - '--workload-tasks=generate,tool_calling,vision'
             - '--enforce-watermarking'
-            - '--usage-collector-endpoint=usage-collector.continuum-f5ee7a.svc.cluster.local:3000'
+            - '--usage-collector-endpoint=usage-collector.continuum-689d49.svc.cluster.local:3000'
             - '--otlp-traces-endpoint=continuum-infra-monitoring-alloy.continuum-infra.svc.cluster.local:4317'
             - '--trace-listen-port=4317'
           readinessProbe:
@@ -1529,10 +1534,10 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: workload-gpt-oss-120b
-  namespace: continuum-f5ee7a
+  namespace: continuum-689d49
   labels:
     app: workload-gpt-oss-120b
-    app.kubernetes.io/instance: 'f5ee7a'
+    app.kubernetes.io/instance: '689d49'
 spec:
   replicas: 1
   selector:
@@ -1542,7 +1547,7 @@ spec:
     metadata:
       labels:
         app: workload-gpt-oss-120b
-        app.kubernetes.io/instance: 'f5ee7a'
+        app.kubernetes.io/instance: '689d49'
         privatemode.edgeless.systems/environment: 'production'
         privatemode.edgeless.systems/delete-when: coordinator-recovered
         privatemode.edgeless.systems/workload: ""
@@ -1555,7 +1560,7 @@ spec:
       runtimeClassName: contrast-cc-metal-qemu-snp-gpu
       initContainers:
         - name: kernel-log
-          image: ghcr.io/edgelesssys/privatemode/kernel-log:v1.68.0@sha256:6cbe4a8798185eb59fb5f5346e9feca50d9a9f2fd051c004a79e8c72a91eae56
+          image: ghcr.io/edgelesssys/privatemode/kernel-log:v1.69.0@sha256:c5342a088be43789f9b94c658755f2003c62e5698d3061e16f64d2cea6548b31
           restartPolicy: Always
           securityContext:
             allowPrivilegeEscalation: false
@@ -1574,7 +1579,7 @@ spec:
               mountPath: /var/run/continuum
             - mountPath: /contrast
               name: contrast-secrets
-          image: ghcr.io/edgelesssys/privatemode/attestation-agent:v1.68.0@sha256:2c708129e16a971064e85a9b3b72fa8afc6ac4eda21c54ddd868f509a0c5481d
+          image: ghcr.io/edgelesssys/privatemode/attestation-agent:v1.69.0@sha256:cd7b93030aae79ba875bb4d879ca86afff70c314c230fb8fbb01ef987adf6df7
           env:
             - name: NVIDIA_VISIBLE_DEVICES
               value: "all"
@@ -1591,7 +1596,7 @@ spec:
               add:
                 - SYS_ADMIN
         - name: disk-mounter-gpt-oss-120b-0
-          image: ghcr.io/edgelesssys/privatemode/disk-mounter:v1.68.0@sha256:717bb54382c8babbed1042faba8c9b4d1333acbd6a2532218188fc50a9ea73fb
+          image: ghcr.io/edgelesssys/privatemode/disk-mounter:v1.69.0@sha256:717bb54382c8babbed1042faba8c9b4d1333acbd6a2532218188fc50a9ea73fb
           command:
             - /bin/sh
             - -ec
@@ -1618,7 +1623,7 @@ spec:
               devicePath: /dev/modelweights-gpt-oss-120b-0
       containers:
         - name: workload-gpt-oss-120b-0
-          image: ghcr.io/edgelesssys/vllm:v0.34.0-nix-2677d77f63@sha256:a8715bda53aab38bad73d2ab0b705cb6ce03e79fc82eb95ce907b0dae7d25f7e
+          image: ghcr.io/edgelesssys/vllm:v0.35.0-nix-758c04bc78@sha256:7521252f0c90f990410becd59c3293e9782b7a7f52242b70c50804761ffd467f
           securityContext:
             readOnlyRootFilesystem: true
             runAsUser: 0
@@ -1783,7 +1788,7 @@ spec:
               memory: 144Gi
               "nvidia.com/GH100_H100_PCIE": 1
         - name: inference-proxy-gpt-oss-120b-0
-          image: ghcr.io/edgelesssys/privatemode/inference-proxy:v1.68.0@sha256:64a267f4810eb5d525936d8671e17a7bd571ebefc52b5662ef76b693474f31a5
+          image: ghcr.io/edgelesssys/privatemode/inference-proxy:v1.69.0@sha256:21cdb0637d1a01d72abad53cf6153baa6789ab375f5a2ee57af0140f27d011a0
           ports:
             - containerPort: 8085
             - containerPort: 8185
@@ -1802,7 +1807,7 @@ spec:
             - '--workload-reachability-url=http://127.0.0.1:8000/v1/models'
             - '--workload-start-marker=/var/run/workload-marker/gpt-oss-120b-0'
             - '--workload-metrics=http://127.0.0.1:8000/metrics'
-            - '--secret-svc-address=secret-service-internal.continuum-f5ee7a.svc.cluster.local'
+            - '--secret-svc-address=secret-service-internal.continuum-689d49.svc.cluster.local'
             - '--etcd-member-cert=/contrast/tls-config/certChain.pem'
             - '--etcd-member-key=/contrast/tls-config/key.pem'
             - '--etcd-ca=/contrast/tls-config/mesh-ca.pem'
@@ -1811,7 +1816,7 @@ spec:
             - '--identity-ca-path=/var/run/secrets/identity/ca.crt'
             - '--workload-tasks=generate,tool_calling'
             - '--enforce-watermarking'
-            - '--usage-collector-endpoint=usage-collector.continuum-f5ee7a.svc.cluster.local:3000'
+            - '--usage-collector-endpoint=usage-collector.continuum-689d49.svc.cluster.local:3000'
             - '--otlp-traces-endpoint=continuum-infra-monitoring-alloy.continuum-infra.svc.cluster.local:4317'
             - '--trace-listen-port=4317'
           readinessProbe:
@@ -1891,10 +1896,10 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: workload-whisper-qwen3-voxtral
-  namespace: continuum-f5ee7a
+  namespace: continuum-689d49
   labels:
     app: workload-whisper-qwen3-voxtral
-    app.kubernetes.io/instance: 'f5ee7a'
+    app.kubernetes.io/instance: '689d49'
 spec:
   replicas: 1
   selector:
@@ -1904,7 +1909,7 @@ spec:
     metadata:
       labels:
         app: workload-whisper-qwen3-voxtral
-        app.kubernetes.io/instance: 'f5ee7a'
+        app.kubernetes.io/instance: '689d49'
         privatemode.edgeless.systems/environment: 'production'
         privatemode.edgeless.systems/delete-when: coordinator-recovered
         privatemode.edgeless.systems/workload: ""
@@ -1917,7 +1922,7 @@ spec:
       runtimeClassName: contrast-cc-metal-qemu-snp-gpu
       initContainers:
         - name: kernel-log
-          image: ghcr.io/edgelesssys/privatemode/kernel-log:v1.68.0@sha256:6cbe4a8798185eb59fb5f5346e9feca50d9a9f2fd051c004a79e8c72a91eae56
+          image: ghcr.io/edgelesssys/privatemode/kernel-log:v1.69.0@sha256:c5342a088be43789f9b94c658755f2003c62e5698d3061e16f64d2cea6548b31
           restartPolicy: Always
           securityContext:
             allowPrivilegeEscalation: false
@@ -1936,7 +1941,7 @@ spec:
               mountPath: /var/run/continuum
             - mountPath: /contrast
               name: contrast-secrets
-          image: ghcr.io/edgelesssys/privatemode/attestation-agent:v1.68.0@sha256:2c708129e16a971064e85a9b3b72fa8afc6ac4eda21c54ddd868f509a0c5481d
+          image: ghcr.io/edgelesssys/privatemode/attestation-agent:v1.69.0@sha256:cd7b93030aae79ba875bb4d879ca86afff70c314c230fb8fbb01ef987adf6df7
           env:
             - name: NVIDIA_VISIBLE_DEVICES
               value: "all"
@@ -1953,7 +1958,7 @@ spec:
               add:
                 - SYS_ADMIN
         - name: disk-mounter-whisper-large-v3-0
-          image: ghcr.io/edgelesssys/privatemode/disk-mounter:v1.68.0@sha256:717bb54382c8babbed1042faba8c9b4d1333acbd6a2532218188fc50a9ea73fb
+          image: ghcr.io/edgelesssys/privatemode/disk-mounter:v1.69.0@sha256:717bb54382c8babbed1042faba8c9b4d1333acbd6a2532218188fc50a9ea73fb
           command:
             - /bin/sh
             - -ec
@@ -1979,7 +1984,7 @@ spec:
             - name: modelweights-whisper-large-v3-0
               devicePath: /dev/modelweights-whisper-large-v3-0
         - name: disk-mounter-qwen3-embedding-4b-1
-          image: ghcr.io/edgelesssys/privatemode/disk-mounter:v1.68.0@sha256:717bb54382c8babbed1042faba8c9b4d1333acbd6a2532218188fc50a9ea73fb
+          image: ghcr.io/edgelesssys/privatemode/disk-mounter:v1.69.0@sha256:717bb54382c8babbed1042faba8c9b4d1333acbd6a2532218188fc50a9ea73fb
           command:
             - /bin/sh
             - -ec
@@ -2005,7 +2010,7 @@ spec:
             - name: modelweights-qwen3-embedding-4b-1
               devicePath: /dev/modelweights-qwen3-embedding-4b-1
         - name: disk-mounter-voxtral-mini-3b-2
-          image: ghcr.io/edgelesssys/privatemode/disk-mounter:v1.68.0@sha256:717bb54382c8babbed1042faba8c9b4d1333acbd6a2532218188fc50a9ea73fb
+          image: ghcr.io/edgelesssys/privatemode/disk-mounter:v1.69.0@sha256:717bb54382c8babbed1042faba8c9b4d1333acbd6a2532218188fc50a9ea73fb
           command:
             - /bin/sh
             - -ec
@@ -2032,7 +2037,7 @@ spec:
               devicePath: /dev/modelweights-voxtral-mini-3b-2
       containers:
         - name: workload-whisper-large-v3-0
-          image: ghcr.io/edgelesssys/vllm:v0.34.0-nix-2677d77f63@sha256:a8715bda53aab38bad73d2ab0b705cb6ce03e79fc82eb95ce907b0dae7d25f7e
+          image: ghcr.io/edgelesssys/vllm:v0.35.0-nix-758c04bc78@sha256:7521252f0c90f990410becd59c3293e9782b7a7f52242b70c50804761ffd467f
           securityContext:
             readOnlyRootFilesystem: true
             runAsUser: 0
@@ -2149,7 +2154,7 @@ spec:
               memory: 70Gi
               "nvidia.com/GH100_H100_PCIE": 1
         - name: inference-proxy-whisper-large-v3-0
-          image: ghcr.io/edgelesssys/privatemode/inference-proxy:v1.68.0@sha256:64a267f4810eb5d525936d8671e17a7bd571ebefc52b5662ef76b693474f31a5
+          image: ghcr.io/edgelesssys/privatemode/inference-proxy:v1.69.0@sha256:21cdb0637d1a01d72abad53cf6153baa6789ab375f5a2ee57af0140f27d011a0
           ports:
             - containerPort: 8085
             - containerPort: 8185
@@ -2168,7 +2173,7 @@ spec:
             - '--workload-reachability-url=http://127.0.0.1:8000/v1/models'
             - '--workload-start-marker=/var/run/workload-marker/whisper-large-v3-0'
             - '--workload-metrics=http://127.0.0.1:8000/metrics'
-            - '--secret-svc-address=secret-service-internal.continuum-f5ee7a.svc.cluster.local'
+            - '--secret-svc-address=secret-service-internal.continuum-689d49.svc.cluster.local'
             - '--etcd-member-cert=/contrast/tls-config/certChain.pem'
             - '--etcd-member-key=/contrast/tls-config/key.pem'
             - '--etcd-ca=/contrast/tls-config/mesh-ca.pem'
@@ -2176,7 +2181,7 @@ spec:
             - '--identity-key-path=/var/run/secrets/identity/tls.key'
             - '--identity-ca-path=/var/run/secrets/identity/ca.crt'
             - '--workload-tasks=transcribe'
-            - '--usage-collector-endpoint=usage-collector.continuum-f5ee7a.svc.cluster.local:3000'
+            - '--usage-collector-endpoint=usage-collector.continuum-689d49.svc.cluster.local:3000'
             - '--otlp-traces-endpoint=continuum-infra-monitoring-alloy.continuum-infra.svc.cluster.local:4317'
             - '--trace-listen-port=4317'
           readinessProbe:
@@ -2201,7 +2206,7 @@ spec:
               mountPath: '/var/run/workload-marker'
               readOnly: true
         - name: workload-qwen3-embedding-4b-1
-          image: ghcr.io/edgelesssys/vllm:v0.34.0-nix-2677d77f63@sha256:a8715bda53aab38bad73d2ab0b705cb6ce03e79fc82eb95ce907b0dae7d25f7e
+          image: ghcr.io/edgelesssys/vllm:v0.35.0-nix-758c04bc78@sha256:7521252f0c90f990410becd59c3293e9782b7a7f52242b70c50804761ffd467f
           securityContext:
             readOnlyRootFilesystem: true
             runAsUser: 0
@@ -2319,7 +2324,7 @@ spec:
               cpu: "4"
               memory: 24Gi
         - name: inference-proxy-qwen3-embedding-4b-1
-          image: ghcr.io/edgelesssys/privatemode/inference-proxy:v1.68.0@sha256:64a267f4810eb5d525936d8671e17a7bd571ebefc52b5662ef76b693474f31a5
+          image: ghcr.io/edgelesssys/privatemode/inference-proxy:v1.69.0@sha256:21cdb0637d1a01d72abad53cf6153baa6789ab375f5a2ee57af0140f27d011a0
           ports:
             - containerPort: 8086
             - containerPort: 8186
@@ -2338,7 +2343,7 @@ spec:
             - '--workload-reachability-url=http://127.0.0.1:8001/v1/models'
             - '--workload-start-marker=/var/run/workload-marker/qwen3-embedding-4b-1'
             - '--workload-metrics=http://127.0.0.1:8001/metrics'
-            - '--secret-svc-address=secret-service-internal.continuum-f5ee7a.svc.cluster.local'
+            - '--secret-svc-address=secret-service-internal.continuum-689d49.svc.cluster.local'
             - '--etcd-member-cert=/contrast/tls-config/certChain.pem'
             - '--etcd-member-key=/contrast/tls-config/key.pem'
             - '--etcd-ca=/contrast/tls-config/mesh-ca.pem'
@@ -2346,7 +2351,7 @@ spec:
             - '--identity-key-path=/var/run/secrets/identity/tls.key'
             - '--identity-ca-path=/var/run/secrets/identity/ca.crt'
             - '--workload-tasks=embed'
-            - '--usage-collector-endpoint=usage-collector.continuum-f5ee7a.svc.cluster.local:3000'
+            - '--usage-collector-endpoint=usage-collector.continuum-689d49.svc.cluster.local:3000'
             - '--otlp-traces-endpoint=continuum-infra-monitoring-alloy.continuum-infra.svc.cluster.local:4317'
             - '--trace-listen-port=4318'
           readinessProbe:
@@ -2371,7 +2376,7 @@ spec:
               mountPath: '/var/run/workload-marker'
               readOnly: true
         - name: workload-voxtral-mini-3b-2
-          image: ghcr.io/edgelesssys/vllm:v0.34.0-nix-2677d77f63@sha256:a8715bda53aab38bad73d2ab0b705cb6ce03e79fc82eb95ce907b0dae7d25f7e
+          image: ghcr.io/edgelesssys/vllm:v0.35.0-nix-758c04bc78@sha256:7521252f0c90f990410becd59c3293e9782b7a7f52242b70c50804761ffd467f
           securityContext:
             readOnlyRootFilesystem: true
             runAsUser: 0
@@ -2492,7 +2497,7 @@ spec:
               cpu: "4"
               memory: 30Gi
         - name: inference-proxy-voxtral-mini-3b-2
-          image: ghcr.io/edgelesssys/privatemode/inference-proxy:v1.68.0@sha256:64a267f4810eb5d525936d8671e17a7bd571ebefc52b5662ef76b693474f31a5
+          image: ghcr.io/edgelesssys/privatemode/inference-proxy:v1.69.0@sha256:21cdb0637d1a01d72abad53cf6153baa6789ab375f5a2ee57af0140f27d011a0
           ports:
             - containerPort: 8087
             - containerPort: 8187
@@ -2511,7 +2516,7 @@ spec:
             - '--workload-reachability-url=http://127.0.0.1:8002/v1/models'
             - '--workload-start-marker=/var/run/workload-marker/voxtral-mini-3b-2'
             - '--workload-metrics=http://127.0.0.1:8002/metrics'
-            - '--secret-svc-address=secret-service-internal.continuum-f5ee7a.svc.cluster.local'
+            - '--secret-svc-address=secret-service-internal.continuum-689d49.svc.cluster.local'
             - '--etcd-member-cert=/contrast/tls-config/certChain.pem'
             - '--etcd-member-key=/contrast/tls-config/key.pem'
             - '--etcd-ca=/contrast/tls-config/mesh-ca.pem'
@@ -2519,7 +2524,7 @@ spec:
             - '--identity-key-path=/var/run/secrets/identity/tls.key'
             - '--identity-ca-path=/var/run/secrets/identity/ca.crt'
             - '--workload-tasks=transcribe'
-            - '--usage-collector-endpoint=usage-collector.continuum-f5ee7a.svc.cluster.local:3000'
+            - '--usage-collector-endpoint=usage-collector.continuum-689d49.svc.cluster.local:3000'
             - '--otlp-traces-endpoint=continuum-infra-monitoring-alloy.continuum-infra.svc.cluster.local:4317'
             - '--trace-listen-port=4319'
           readinessProbe:
@@ -2617,11 +2622,11 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: unstructured-api
-  namespace: continuum-f5ee7a
+  namespace: continuum-689d49
   labels:
     app: unstructured-api
 spec:
-  replicas: 3
+  replicas: 2
   selector:
     matchLabels:
       app: unstructured-api
@@ -2629,7 +2634,7 @@ spec:
     metadata:
       labels:
         app: unstructured-api
-        app.kubernetes.io/instance: 'f5ee7a'
+        app.kubernetes.io/instance: '689d49'
         privatemode.edgeless.systems/environment: 'production'
         privatemode.edgeless.systems/delete-when: coordinator-recovered
         privatemode.edgeless.systems/workload: ""
@@ -2637,7 +2642,7 @@ spec:
       runtimeClassName: contrast-cc
       containers:
         - name: workload-unstructured-api
-          image: 'ghcr.io/edgelesssys/privatemode/unstructured-api:v1.68.0@sha256:8865d651b1be2cdbce1ad7395d3737a5439cfb51d1f370641d3559a32e8c1349'
+          image: 'ghcr.io/edgelesssys/privatemode/unstructured-api:v1.69.0@sha256:943dc8fbfc13deae3181a83e675eb6394eaa1a54fa0062371a3d6d9ebecec93d'
           env:
             - name: HOST
               value: '127.0.0.1'
@@ -2686,7 +2691,7 @@ spec:
             periodSeconds: 5
             timeoutSeconds: 3
         - name: inference-proxy-unstructured-api
-          image: ghcr.io/edgelesssys/privatemode/inference-proxy:v1.68.0@sha256:64a267f4810eb5d525936d8671e17a7bd571ebefc52b5662ef76b693474f31a5
+          image: ghcr.io/edgelesssys/privatemode/inference-proxy:v1.69.0@sha256:21cdb0637d1a01d72abad53cf6153baa6789ab375f5a2ee57af0140f27d011a0
           ports:
             - containerPort: 8085
           args:
@@ -2697,14 +2702,14 @@ spec:
             - --workload-reachability-url=http://127.0.0.1:8000/healthcheck
             - --workload-start-marker=/var/run/workload-marker/unstructured-api
             - --workload-tasks=unstructured
-            - --secret-svc-address=secret-service-internal.continuum-f5ee7a.svc.cluster.local
+            - --secret-svc-address=secret-service-internal.continuum-689d49.svc.cluster.local
             - '--etcd-member-cert=/contrast/tls-config/certChain.pem'
             - '--etcd-member-key=/contrast/tls-config/key.pem'
             - '--etcd-ca=/contrast/tls-config/mesh-ca.pem'
             - '--identity-cert-path=/var/run/secrets/identity/tls.crt'
             - '--identity-key-path=/var/run/secrets/identity/tls.key'
             - '--identity-ca-path=/var/run/secrets/identity/ca.crt'
-            - '--usage-collector-endpoint=usage-collector.continuum-f5ee7a.svc.cluster.local:3000'
+            - '--usage-collector-endpoint=usage-collector.continuum-689d49.svc.cluster.local:3000'
           volumeMounts:
             - name: unstructured-api-identity
               mountPath: /var/run/secrets/identity
@@ -2739,17 +2744,17 @@ apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: coordinator
-  namespace: 'continuum-f5ee7a'
+  namespace: 'continuum-689d49'
   labels:
-    app.kubernetes.io/instance: 'f5ee7a'
+    app.kubernetes.io/instance: '689d49'
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
   name: coordinator
-  namespace: 'continuum-f5ee7a'
+  namespace: 'continuum-689d49'
   labels:
-    app.kubernetes.io/instance: 'f5ee7a'
+    app.kubernetes.io/instance: '689d49'
 rules:
   - apiGroups:
       - ""
@@ -2772,9 +2777,9 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
   name: coordinator
-  namespace: 'continuum-f5ee7a'
+  namespace: 'continuum-689d49'
   labels:
-    app.kubernetes.io/instance: 'f5ee7a'
+    app.kubernetes.io/instance: '689d49'
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
@@ -2782,15 +2787,15 @@ roleRef:
 subjects:
   - kind: ServiceAccount
     name: coordinator
-    namespace: "continuum-f5ee7a"
+    namespace: "continuum-689d49"
 ---
 apiVersion: v1
 kind: Service
 metadata:
   name: coordinator
-  namespace: 'continuum-f5ee7a'
+  namespace: 'continuum-689d49'
   labels:
-    app.kubernetes.io/instance: 'f5ee7a'
+    app.kubernetes.io/instance: '689d49'
 spec:
   ports:
     - name: userapi
@@ -2814,16 +2819,16 @@ spec:
     app.kubernetes.io/name: coordinator
     app.kubernetes.io/part-of: contrast
     contrast.edgeless.systems/pod-role: coordinator
-    app.kubernetes.io/instance: 'f5ee7a'
+    app.kubernetes.io/instance: '689d49'
   type: ClusterIP
 ---
 apiVersion: v1
 kind: Service
 metadata:
   name: coordinator-ready
-  namespace: 'continuum-f5ee7a'
+  namespace: 'continuum-689d49'
   labels:
-    app.kubernetes.io/instance: 'f5ee7a'
+    app.kubernetes.io/instance: '689d49'
 spec:
   ports:
     - name: userapi
@@ -2846,7 +2851,7 @@ spec:
     app.kubernetes.io/name: coordinator
     app.kubernetes.io/part-of: contrast
     contrast.edgeless.systems/pod-role: coordinator
-    app.kubernetes.io/instance: 'f5ee7a'
+    app.kubernetes.io/instance: '689d49'
   type: ClusterIP
 ---
 apiVersion: apps/v1
@@ -2856,10 +2861,10 @@ metadata:
     app.kubernetes.io/component: coordinator
     app.kubernetes.io/name: coordinator
     app.kubernetes.io/part-of: contrast
-    app.kubernetes.io/version: 1.28.1
-    app.kubernetes.io/instance: 'f5ee7a'
+    app.kubernetes.io/version: 1.28.2
+    app.kubernetes.io/instance: '689d49'
   name: coordinator
-  namespace: 'continuum-f5ee7a'
+  namespace: 'continuum-689d49'
 spec:
   persistentVolumeClaimRetentionPolicy:
     whenDeleted: Delete
@@ -2879,7 +2884,7 @@ spec:
         app.kubernetes.io/name: coordinator
         app.kubernetes.io/part-of: contrast
         contrast.edgeless.systems/pod-role: coordinator
-        app.kubernetes.io/instance: 'f5ee7a'
+        app.kubernetes.io/instance: '689d49'
         privatemode.edgeless.systems/environment: 'production'
     spec:
       affinity:
@@ -2892,7 +2897,7 @@ spec:
                 topologyKey: kubernetes.io/hostname
               weight: 100
       containers:
-        - image: ghcr.io/edgelesssys/contrast/coordinator:v1.28.1@sha256:277d9fb93002a13f43201453eb89365a0cdf143f0891ab381d55295d4489201e
+        - image: ghcr.io/edgelesssys/contrast/coordinator:v1.28.2@sha256:e83cadb3f161dda672a3c48c0f6589ab66be90c21777026512590ce6c0076905
           livenessProbe:
             failureThreshold: 3
             httpGet:

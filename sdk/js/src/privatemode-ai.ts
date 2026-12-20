@@ -64,6 +64,14 @@ export interface PrivatemodeCoreOptions {
   nvidiaOCSPPolicy?: NvidiaOCSPPolicy;
 
   /**
+   * Allow chat requests to send model-generated queries to Exa outside the
+   * encrypted conversation. Each request must also set `web_search_options`.
+   * @default false
+   * @internal
+   */
+  experimentalWebSearch?: boolean;
+
+  /**
    * Override for the manifest used to verify the Privatemode
    * deployment. By default, the manifest is fetched from the
    * Privatemode CDN. The bytes must be valid JSON matching the {@link Manifest} schema.
@@ -173,6 +181,7 @@ export class PrivatemodeCore {
   private browserWasmURL: string;
   private enableWasmLogging: boolean;
   private nvidiaOCSPPolicy: Required<NvidiaOCSPPolicy>;
+  private readonly experimentalWebSearch: boolean;
   private expectedWasmHash: string | undefined;
   private onManifestUpdate?: (manifestBytes: Uint8Array) => void;
   private onSecretUpdate?: (secret: ExportedSecret) => void;
@@ -240,6 +249,7 @@ export class PrivatemodeCore {
       options.wasmURL?.toString() ??
       './privatemode.wasm';
     this.enableWasmLogging = options.enableWasmLogging ?? true;
+    this.experimentalWebSearch = options.experimentalWebSearch ?? false;
     this.expectedWasmHash = options.expectedWasmHash;
     this.onManifestUpdate = options.onManifestUpdate;
     this.onSecretUpdate = options.onSecretUpdate;
@@ -813,13 +823,12 @@ export class PrivatemodeCore {
     this.ensureNotClosed();
     if (this.isBrowser) {
       await initWasm(fetch(this.browserWasmURL), this.expectedWasmHash);
-      this.wasmClient ??= createWasmClient();
-      return;
+    } else {
+      const { readFile } = await import('node:fs/promises');
+      const wasmBuffer = await readFile(this.wasmURL);
+      await initWasm(wasmBuffer, this.expectedWasmHash);
     }
-    const { readFile } = await import('node:fs/promises');
-    const wasmBuffer = await readFile(this.wasmURL);
-    await initWasm(wasmBuffer, this.expectedWasmHash);
-    this.wasmClient ??= createWasmClient();
+    this.wasmClient ??= createWasmClient(this.experimentalWebSearch);
   }
 
   /** The state-isolated Wasm client backing this SDK instance. */

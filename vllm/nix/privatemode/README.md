@@ -127,14 +127,18 @@ verifies the hand-pinned hashes and step 4 with
    use each kernel project's own submodules and CUTLASS revision, since its
    kernel implementations depend on those versions' APIs.
    Update release-specific metadata substitutions against those inputs.
-2. Refresh the build wheel lock when the build requirements change:
+2. Refresh the build wheel lock when the build requirements change, or when
+   upstream's image moves to another Python or CUDA release
+   (`docker/versions.json`). PyPI's Torch is built for one CUDA release only,
+   so `--torch-backend` takes Torch from PyTorch's index for the image's CUDA:
 
    ```sh
    nix develop
-   uv venv --python 3.12
+   uv venv --python 3.14
    temporary=$(mktemp -d)
    uv pip compile requirements/build/cuda.txt \
-     --python-version 3.12 --python-platform x86_64-manylinux_2_28 \
+     --python-version 3.14 --python-platform x86_64-manylinux_2_28 \
+     --torch-backend cu132 \
      --only-binary :all: --no-header --format pylock.toml -o "$temporary/pylock.toml"
    .venv/bin/python nix/privatemode/lock-build-deps.py \
      "$temporary/pylock.toml" > nix/privatemode/wheels.json

@@ -1,5 +1,9 @@
-# SPDX-License-Identifier: Apache-2.0
-# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
+# Copyright Edgeless Systems GmbH.
+# Copyright contributors to the vLLM project.
+#
+# Based on Apache-2.0 licensed code from vLLM.
+# Modifications by Edgeless Systems GmbH are proprietary.
+# See LICENSE and vllm/LICENSE.upstream
 """Warmup and autotune helpers for FlashInfer sparse MLA backends."""
 
 from typing import TYPE_CHECKING
@@ -233,9 +237,10 @@ def _run_sparse_mla_decode_autotune_v2(
     FlashInfer owns persistence; some sparse kernels use a separate calibration
     cache instead of managed winner entries.
     """
-    from flashinfer import autotune_v2, autotune_v2_reload
+    from flashinfer import autotune_v2_reload
 
     from vllm.distributed.parallel_state import get_world_group
+    from vllm.utils.flashinfer import autotune_v2
 
     runner = worker.model_runner
     world = get_world_group()

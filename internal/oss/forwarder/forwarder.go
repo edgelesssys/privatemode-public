@@ -20,11 +20,13 @@ import (
 	"net/http"
 	"net/textproto"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/edgelesssys/continuum/internal/oss/logging"
 	"github.com/edgelesssys/continuum/internal/oss/persist"
 	"github.com/edgelesssys/continuum/internal/oss/requestid"
+	"golang.org/x/net/http2"
 )
 
 const (
@@ -122,6 +124,8 @@ const (
 	UpstreamInference
 	// UpstreamSecrets is the secret store, as seen from the apigateway.
 	UpstreamSecrets
+	// UpstreamWebSearch is the search relay, as seen from the apigateway.
+	UpstreamWebSearch
 	// UpstreamModel is the model server, as seen from the inference-proxy.
 	UpstreamModel
 	// UpstreamDocuments is the document processing service, as seen from the inference-proxy.
@@ -144,6 +148,7 @@ var upstreams = map[Upstream]upstreamInfo{
 	UpstreamAPI:            {key: "api", name: "the Privatemode API", showError: true},
 	UpstreamInference:      {key: "inference", name: "the inference backend"},
 	UpstreamSecrets:        {key: "secret", name: "the secret store"},
+	UpstreamWebSearch:      {key: "web_search", name: "the search service"},
 	UpstreamModel:          {key: "model", name: "the model"},
 	UpstreamDocuments:      {key: "document", name: "the document service"},
 	UpstreamTraceCollector: {key: "trace", name: "the trace collector"},
@@ -344,26 +349,41 @@ func (f *Forwarder) cloneIncomingRequest(w http.ResponseWriter, req *http.Reques
 	var err error
 	if options.maxBodyBytes > 0 {
 		baseReq, err = persist.CloneRequest(w, req, options.maxBodyBytes)
-		if err != nil {
-			var maxBytesErr *http.MaxBytesError
-			if errors.As(err, &maxBytesErr) {
-				log.WarnContext(ctx, "Request body too large", "error", err)
-				writeError(w, req, options, log, http.StatusRequestEntityTooLarge, options.maxBodyExceededMsg, "")
-			} else {
-				log.ErrorContext(ctx, "Failed to read request body", "error", err)
-				writeError(w, req, options, log, http.StatusInternalServerError, fmt.Sprintf("reading request body: %s", err), "")
-			}
-			return nil, false
-		}
 	} else {
 		baseReq, err = persist.CloneRequestUnlimited(req)
-		if err != nil {
-			log.ErrorContext(ctx, "Failed to read request body", "error", err)
-			writeError(w, req, options, log, http.StatusInternalServerError, fmt.Sprintf("reading request body: %s", err), "")
-			return nil, false
-		}
 	}
-	return baseReq, true
+	if err == nil {
+		return baseReq, true
+	}
+
+	if maxBytesErr, ok := errors.AsType[*http.MaxBytesError](err); ok {
+		log.WarnContext(ctx, "Request body too large", "error", maxBytesErr)
+		writeError(w, req, options, log, http.StatusRequestEntityTooLarge, options.maxBodyExceededMsg, "")
+		return nil, false
+	}
+	if isDownstreamAbort(err) {
+		log.WarnContext(ctx, "Downstream request cancelled while reading request body", "error", err)
+		writeError(w, req, options, log, StatusClientClosedRequest, fmt.Sprintf("reading request body: %s", err), "")
+		return nil, false
+	}
+	log.ErrorContext(ctx, "Failed to read request body", "error", err)
+	writeError(w, req, options, log, http.StatusInternalServerError, fmt.Sprintf("reading request body: %s", err), "")
+	return nil, false
+}
+
+// h2ConnClosed is net/http's unexported HTTP/2 error text for any connection teardown.
+const h2ConnClosed = "client disconnected"
+
+// isDownstreamAbort reports whether a request body read failed because the downstream reset
+// the stream with CANCEL or NO_ERROR, or the connection closed. Other reset codes are ambiguous.
+func isDownstreamAbort(err error) bool {
+	// The HTTP/2 server never sends CANCEL, and NO_ERROR only after the response is complete.
+	if se, ok := errors.AsType[http2.StreamError](err); ok {
+		return se.Code == http2.ErrCodeCancel || se.Code == http2.ErrCodeNo
+	}
+	return strings.HasSuffix(err.Error(), h2ConnClosed) ||
+		errors.Is(err, io.ErrUnexpectedEOF) || // HTTP/1
+		errors.Is(err, syscall.ECONNRESET) // HTTP/1
 }
 
 // trySend attempts to send a request and returns whether to retry and any error.

@@ -1,5 +1,9 @@
-# SPDX-License-Identifier: Apache-2.0
-# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
+# Copyright Edgeless Systems GmbH.
+# Copyright contributors to the vLLM project.
+#
+# Based on Apache-2.0 licensed code from vLLM.
+# Modifications by Edgeless Systems GmbH are proprietary.
+# See LICENSE and vllm/LICENSE.upstream
 """Compatibility wrapper for FlashInfer API changes.
 
 Users of vLLM should always import **only** these wrappers.
@@ -13,7 +17,7 @@ import importlib.util
 import inspect
 import os
 import shutil
-from collections.abc import Callable
+from collections.abc import Callable, Generator
 from typing import Any, NoReturn
 
 import requests
@@ -69,7 +73,7 @@ _DEFAULT_CUDA_HOME = "/usr/local/cuda"
 def _flashinfer_nvcc_path() -> str | None:
     """Return the nvcc FlashInfer's JIT would run, or None if it is missing.
 
-    Mirrors ``flashinfer.jit.cpp_ext.get_cuda_path()`` without importing
+    Mirrors `flashinfer.jit.cpp_ext.get_cuda_path()` without importing
     FlashInfer, whose import initializes CUDA.
     """
     cuda_home = os.environ.get("CUDA_HOME") or os.environ.get("CUDA_PATH")
@@ -322,11 +326,18 @@ silu_and_mul_scaled_nvfp4_experts_quantize = _lazy_import_wrapper(
 scaled_fp4_grouped_quantize = _lazy_import_wrapper(
     "flashinfer", "scaled_fp4_grouped_quantize"
 )
+mxfp8_grouped_quantize = _lazy_import_wrapper("flashinfer", "mxfp8_grouped_quantize")
+silu_and_mul_mxfp8_experts_quantize = _lazy_import_wrapper(
+    "flashinfer", "silu_and_mul_mxfp8_experts_quantize"
+)
 nvfp4_block_scale_interleave = _lazy_import_wrapper(
     "flashinfer.fp4_quantization", "block_scale_interleave"
 )
 flashinfer_cute_dsl_fused_moe_nvfp4 = _lazy_import_wrapper(
     "flashinfer", "cute_dsl_fused_moe_nvfp4"
+)
+flashinfer_cute_dsl_fused_moe_bf16 = _lazy_import_wrapper(
+    "flashinfer", "cute_dsl_fused_moe_bf16"
 )
 flashinfer_convert_sf_to_mma_layout = _lazy_import_wrapper(
     "flashinfer.cute_dsl.utils", "convert_sf_to_mma_layout"
@@ -368,17 +379,87 @@ flashinfer_fused_kda_decode = _lazy_import_wrapper(
 
 
 # Special case for autotune since it returns a context manager
-autotune = _lazy_import_wrapper(
+_flashinfer_autotune = _lazy_import_wrapper(
     "flashinfer.autotuner",
     "autotune",
     fallback_fn=lambda *args, **kwargs: contextlib.nullcontext(),
 )
 
 
+def _flashinfer_graph_timing() -> Any | None:
+    """FlashInfer's graph timing module, if it has a profiling pool map."""
+    try:
+        mod = importlib.import_module("flashinfer.autotuner._graph_timing")
+    except (ImportError, ValueError):
+        return None
+    if isinstance(getattr(mod, "_PROFILE_GRAPH_POOLS", None), dict):
+        return mod
+    if hasattr(mod, "profile_graph_pool"):
+        logger.warning_once(
+            "FlashInfer shares a profiling graph pool but has no "
+            "_PROFILE_GRAPH_POOLS map. Tuning passes keep the shared pool."
+        )
+    return None
+
+
+class _PoolPerCapture(dict):
+    """FlashInfer's pool map during a tuning pass: a new pool per lookup."""
+
+    def get(self, device, default=None):
+        # The capturing graph owns the new pool and releases it when it dies.
+        return torch.cuda.graph_pool_handle()
+
+
+@contextlib.contextmanager
+def fresh_flashinfer_profile_graph_pools() -> Generator[None]:
+    """Give each FlashInfer profiling capture of a tuning pass its own pool.
+
+    FlashInfer captures every profiling graph into one pool per device.
+    PyTorch refuses a capture into a pool that no graph uses while a tensor
+    allocated in it is alive. With a new pool per capture, no capture reuses
+    a released pool, and `torch.cuda.graph` empties the CUDA cache before each
+    capture, which frees the released pools. Unlike one shared pool, this adds
+    a PyTorch memory stats entry per capture.
+    """
+    mod = _flashinfer_graph_timing()
+    if mod is None or not torch.cuda.is_available():
+        yield
+        return
+    pools = mod._PROFILE_GRAPH_POOLS
+    if isinstance(pools, _PoolPerCapture):
+        yield
+        return
+    mod._PROFILE_GRAPH_POOLS = _PoolPerCapture()
+    try:
+        yield
+    finally:
+        mod._PROFILE_GRAPH_POOLS = pools
+
+
+@contextlib.contextmanager
+def _with_fresh_profile_graph_pools(context) -> Generator[None]:
+    with fresh_flashinfer_profile_graph_pools(), context:
+        yield
+
+
+def autotune(tune_mode: bool = True, *args, **kwargs):
+    """FlashInfer's autotune context. Tuning captures get their own pools."""
+    context = _flashinfer_autotune(tune_mode, *args, **kwargs)
+    return _with_fresh_profile_graph_pools(context) if tune_mode else context
+
+
+def autotune_v2(*, mode: str, **kwargs):
+    """FlashInfer's managed autotune context. Tuning captures get their own pools."""
+    from flashinfer import autotune_v2 as flashinfer_autotune_v2
+
+    context = flashinfer_autotune_v2(mode=mode, **kwargs)
+    return _with_fresh_profile_graph_pools(context) if mode == "tune" else context
+
+
 @functools.cache
 def has_flashinfer_autotune_v2() -> bool:
-    """Return ``True`` if FlashInfer ships the managed-cache autotuner
-    (``flashinfer.autotune_v2``, flashinfer-ai/flashinfer#3861)."""
+    """Return `True` if FlashInfer ships the managed-cache autotuner
+    (`flashinfer.autotune_v2`, flashinfer-ai/flashinfer#3861)."""
     if not has_flashinfer():
         return False
     mod = _get_submodule("flashinfer")
@@ -456,7 +537,7 @@ def has_flashinfer_moe() -> bool:
 def has_flashinfer_sm90_nope_mla() -> bool:
     """FlashInfer SM90 NoPE MLA (FP8 KV with in-kernel dequant, kpe=0).
 
-    Feature-detected via the ``ckv_scale_arr`` run() kwarg introduced with
+    Feature-detected via the `ckv_scale_arr` run() kwarg introduced with
     the SM90 NoPE support (FlashInfer >= 0.6.18), so dev builds carry the
     gate without a version parse.
     """
@@ -480,7 +561,7 @@ def has_flashinfer_sm90_nope_mla() -> bool:
 
 @functools.cache
 def has_flashinfer_sparse_mla_sm120() -> bool:
-    """Return ``True`` if FlashInfer sparse MLA decode support is available."""
+    """Return `True` if FlashInfer sparse MLA decode support is available."""
     if not has_flashinfer():
         return False
     try:
@@ -496,6 +577,59 @@ def has_flashinfer_sparse_mla_sm120() -> bool:
         and callable(trtllm_batch_decode_with_kv_cache_mla)
         and callable(autotune)
     )
+
+
+@functools.cache
+def has_flashinfer_prims_ts_sparse_mla() -> bool:
+    """Return `True` if FlashInfer ships the task-scheduled (prims_ts) sparse
+    MLA decode wrapper with the plan API vLLM calls. Its quantized formats are
+    probed separately by `prims_ts_sparse_mla_format_error` once a device is
+    available."""
+    if not has_flashinfer():
+        return False
+    try:
+        from flashinfer.attention.prims_ts import (
+            BatchSparseMLADecodePagedTSWrapper,
+            get_prims_ts_sparse_mla_decode_workspace_size,
+        )
+    except ImportError:
+        return False
+    if not callable(get_prims_ts_sparse_mla_decode_workspace_size):
+        return False
+    # vLLM passes the plan arguments of FlashInfer after 0.7.3 (max_q_len,
+    # q_dtype); 0.7.3's prims_ts still names them max_seq_len_q, q_data_type.
+    plan_args = inspect.signature(BatchSparseMLADecodePagedTSWrapper.plan).parameters
+    return "max_q_len" in plan_args
+
+
+@functools.cache
+def prims_ts_sparse_mla_format_error(kv_cache_format: str) -> str | None:
+    """Why the installed FlashInfer cannot plan prims_ts sparse MLA (D576, 128
+    E4M3 query heads, LSE) over `kv_cache_format` on this GPU, else None.
+
+    Asks the public workspace-size query, which resolves the plan without
+    allocating or compiling (FlashInfer >= the nightly with PR 7410 for
+    "nvfp4.fp8rope")."""
+    if not has_flashinfer_prims_ts_sparse_mla():
+        return "FlashInfer has no prims_ts sparse MLA decode"
+    from flashinfer.attention.prims_ts import (
+        get_prims_ts_sparse_mla_decode_workspace_size,
+    )
+
+    try:
+        get_prims_ts_sparse_mla_decode_workspace_size(
+            torch.device("cuda", torch.accelerator.current_device_index()),
+            1,
+            128,
+            max_topk=2048,
+            q_dtype=torch.float8_e4m3fn,
+            qk_rope_head_dim=64,
+            kv_cache_format=kv_cache_format,
+            return_lse=True,
+        )
+    except (ValueError, NotImplementedError, KeyError, TypeError) as e:
+        return f"FlashInfer prims_ts sparse MLA rejects {kv_cache_format!r}: {e}"
+    return None
 
 
 @functools.cache
@@ -515,8 +649,107 @@ def has_flashinfer_sparse_mla_sm120_config(num_q_heads: int, top_k: int) -> bool
 
 
 @functools.cache
+def has_flashinfer_topk_varlen_gvr2() -> bool:
+    """Return `True` if FlashInfer ships the `gvr_2` varlen top-k backend
+    (self-sampling GVR V2, `flashinfer.top_k_varlen(backend="gvr_2")`).
+
+    Feature-detected on the production entry `run_varlen` (FlashInfer >=
+    0.7.2: per-row `kv_lens`, a capture-stable `max_seq_len` and the
+    hint-free `top_k`) and the band-aware `warmup_varlen` (`row_stride`)
+    that the dispatcher calls.
+    """
+    if not has_flashinfer():
+        return False
+    try:
+        import inspect
+
+        from flashinfer.topk_varlen.kernels import gvr2_topk_host
+
+        run_params = inspect.signature(gvr2_topk_host.run_varlen).parameters
+        warmup_params = inspect.signature(gvr2_topk_host.warmup_varlen).parameters
+    except Exception:
+        # The module imports the CuTe DSL; anything it raises means unusable.
+        return False
+    return {"kv_lens", "max_seq_len", "top_k"} <= set(run_params) and {
+        "num_rows_list",
+        "row_stride",
+    } <= set(warmup_params)
+
+
+@functools.cache
+def has_flashinfer_msa() -> bool:
+    """Return `True` if FlashInfer MiniMax Sparse Attention (MSA) ops are
+    available. Which architectures they serve depends on the build."""
+    if not has_flashinfer():
+        return False
+    try:
+        from flashinfer.msa_ops import (
+            msa_proxy_score,
+            msa_sparse_attention,
+            msa_sparse_decode_attention,
+            msa_topk_select,
+        )
+    except ImportError:
+        return False
+    return all(
+        callable(fn)
+        for fn in (
+            msa_proxy_score,
+            msa_topk_select,
+            msa_sparse_attention,
+            msa_sparse_decode_attention,
+        )
+    )
+
+
+@functools.cache
+def has_flashinfer_msa_packed_kv() -> bool:
+    """Return `True` if the FlashInfer MSA attention kernels accept K/V
+    views split from vLLM's packed-content KV cache, advertised by the
+    `SUPPORTS_PACKED_KV` flag on `flashinfer.msa_ops`."""
+    if not has_flashinfer_msa():
+        return False
+    import flashinfer.msa_ops as msa_ops
+
+    return bool(getattr(msa_ops, "SUPPORTS_PACKED_KV", False))
+
+
+@functools.cache
+def has_flashinfer_msa_sm90() -> bool:
+    """Return `True` if the FlashInfer MSA attention kernels serve SM90
+    (Hopper). Detected from the `out` parameter both attention ops gained
+    with their SM90 backend, since flashinfer exposes no capability flag for
+    it."""
+    if not has_flashinfer_msa():
+        return False
+    import inspect
+
+    from flashinfer.msa_ops import msa_sparse_attention, msa_sparse_decode_attention
+
+    return all(
+        "out" in inspect.signature(fn).parameters
+        for fn in (msa_sparse_attention, msa_sparse_decode_attention)
+    )
+
+
+@functools.cache
+def has_flashinfer_msa_per_token_topk() -> bool:
+    """Return `True` if `flashinfer.msa_ops.msa_topk_select` accepts a
+    per-token `num_valid_pages` tensor. Detected from the parameter's type
+    annotation, since flashinfer exposes no capability flag for it."""
+    if not has_flashinfer_msa():
+        return False
+    import inspect
+
+    from flashinfer.msa_ops import msa_topk_select
+
+    ann = inspect.signature(msa_topk_select).parameters["num_valid_pages"].annotation
+    return "Tensor" in str(ann)
+
+
+@functools.cache
 def has_flashinfer_cutedsl() -> bool:
-    """Return ``True`` if FlashInfer cutedsl module is available."""
+    """Return `True` if FlashInfer cutedsl module is available."""
     return (
         has_flashinfer() and importlib.util.find_spec("flashinfer.cute_dsl") is not None
     )
@@ -524,7 +757,7 @@ def has_flashinfer_cutedsl() -> bool:
 
 @functools.cache
 def has_flashinfer_bf16_fp4() -> bool:
-    """Return ``True`` if FlashInfer's CuTe-DSL W4A16 GEMM is available."""
+    """Return `True` if FlashInfer's CuTe-DSL W4A16 GEMM is available."""
     if not has_flashinfer_cutedsl():
         return False
     mod = _get_submodule("flashinfer.gemm")
@@ -597,7 +830,7 @@ def has_flashinfer_cutlass_fused_moe() -> bool:
 
 @functools.cache
 def has_flashinfer_cutedsl_grouped_gemm_nt_masked() -> bool:
-    """Return ``True`` if FlashInfer CUTLASS fused MoE is available."""
+    """Return `True` if FlashInfer CUTLASS fused MoE is available."""
     if not has_flashinfer_cutedsl():
         return False
 
@@ -617,7 +850,7 @@ def has_flashinfer_cutedsl_grouped_gemm_nt_masked() -> bool:
 
 @functools.cache
 def has_flashinfer_cutedsl_moe_nvfp4() -> bool:
-    """Return ``True`` if FlashInfer cute_dsl_fused_moe_nvfp4 is available."""
+    """Return `True` if FlashInfer cute_dsl_fused_moe_nvfp4 is available."""
     if not has_flashinfer_cutedsl():
         return False
     mod = _get_submodule("flashinfer")
@@ -626,10 +859,10 @@ def has_flashinfer_cutedsl_moe_nvfp4() -> bool:
 
 @functools.cache
 def has_flashinfer_localized_moe() -> bool:
-    """Return ``True`` if cute_dsl_fused_moe_nvfp4 accepts the ``localized_*`` args.
+    """Return `True` if cute_dsl_fused_moe_nvfp4 accepts the `localized_*` args.
 
     Locality-domain execution landed in flashinfer-ai/flashinfer#5276 and was
-    adapted to ``torch.cuda.execute_on_streams`` in #6488. Neither is in a
+    adapted to `torch.cuda.execute_on_streams` in #6488. Neither is in a
     FlashInfer 0.7.x release, so probe the signature rather than the version.
     """
     if not has_flashinfer_cutedsl_moe_nvfp4():
@@ -652,6 +885,16 @@ def has_flashinfer_localized_moe() -> bool:
 
 
 @functools.cache
+def has_flashinfer_cutedsl_moe_bf16() -> bool:
+    """Return `True` if FlashInfer's SM90 CuTe-DSL unquantized fused MoE
+    (`cute_dsl_fused_moe_bf16`) is available."""
+    if not has_flashinfer_cutedsl():
+        return False
+    mod = _get_submodule("flashinfer")
+    return mod is not None and hasattr(mod, "cute_dsl_fused_moe_bf16")
+
+
+@functools.cache
 def has_flashinfer_b12x_gemm() -> bool:
     """Return True if FlashInfer b12x FP4 GEMM backend is available (SM120+)."""
     if not has_flashinfer_cutedsl():
@@ -668,7 +911,7 @@ def has_flashinfer_b12x_gemm() -> bool:
 
 @functools.cache
 def has_flashinfer_b12x_moe() -> bool:
-    """Return ``True`` if FlashInfer CuteDSL SM12x fused MoE is available."""
+    """Return `True` if FlashInfer CuteDSL SM12x fused MoE is available."""
     if not has_flashinfer_moe():
         return False
 
@@ -1286,13 +1529,13 @@ _MIN_CUDNN_FP8 = 91701  # cuDNN >= 9.17.1 required for FP8 ViT attention
 def is_flashinfer_cudnn_fp8_prefill_attn_supported() -> bool:
     """Check if FP8 ViT attention is supported on this platform.
 
-    Requires Blackwell (SM 100) or newer, the FlashInfer cuDNN backend,
-    and cuDNN >= 9.17.1.
+    Requires data-center Blackwell (SM 100/103), the FlashInfer cuDNN
+    backend, and cuDNN >= 9.17.1.
 
     cuDNN's FP8 SDPA forward path with bf16/fp16 output (used by
-    ``MMEncoderAttention._forward_flashinfer``) gates internally on
-    ``prop.major >= 10``; on Hopper it raises a misleading
-    ``cudnnGraphNotSupportedError: ... cuDNN version 9.13.0 and newer``
+    `MMEncoderAttention._forward_flashinfer`) gates internally on
+    `prop.major >= 10`; on Hopper it raises a misleading
+    `cudnnGraphNotSupportedError: ... cuDNN version 9.13.0 and newer`
     even when the installed cuDNN is new enough. See PR #38065 for the
     original Blackwell-only design intent.
     """
@@ -1300,6 +1543,10 @@ def is_flashinfer_cudnn_fp8_prefill_attn_supported() -> bool:
 
     # cuDNN SDPA FP8 with bf16/fp16 output requires Blackwell (SM 100) or newer.
     if not current_platform.has_device_capability(100):
+        return False
+
+    # cuDNN has no FP8 SDPA engine for SM 12x (e.g. GB10).
+    if current_platform.is_device_capability_family(120):
         return False
 
     try:
@@ -1335,9 +1582,12 @@ __all__ = [
     "flashinfer_fp4_quantize",
     "silu_and_mul_scaled_nvfp4_experts_quantize",
     "scaled_fp4_grouped_quantize",
+    "mxfp8_grouped_quantize",
+    "silu_and_mul_mxfp8_experts_quantize",
     "nvfp4_block_scale_interleave",
     "flashinfer_cute_dsl_fused_moe_nvfp4",
     "has_flashinfer_localized_moe",
+    "flashinfer_cute_dsl_fused_moe_bf16",
     "flashinfer_b12x_fused_moe",
     "flashinfer_get_hybrid_num_tokens_buckets",
     "flashinfer_convert_sf_to_mma_layout",
@@ -1358,6 +1608,7 @@ __all__ = [
     "has_flashinfer_recurrent_kda",
     "has_flashinfer_fused_kda_decode",
     "has_flashinfer_cutedsl_moe_nvfp4",
+    "has_flashinfer_cutedsl_moe_bf16",
     "has_flashinfer_bf16_fp4",
     "has_flashinfer_b12x_moe",
     "has_flashinfer_b12x_gemm",

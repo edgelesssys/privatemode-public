@@ -136,19 +136,19 @@ func TestRun(t *testing.T) {
 		t.Run("cancellation while "+state, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				first := true
-				sut := New(func(ctx context.Context, _ auth.Credential) (string, []byte, error) {
+				sut := New(func(ctx context.Context, _ auth.Credential) (Secret, error) {
 					if first {
 						first = false
-						return "secret", []byte("data"), nil
+						return Secret{ID: "secret", Data: []byte("data")}, nil
 					}
 					switch state {
 					case "backing off":
-						return "", nil, errors.New("update failed")
+						return Secret{}, errors.New("update failed")
 					case "updating":
 						<-ctx.Done()
-						return "", nil, ctx.Err()
+						return Secret{}, ctx.Err()
 					default:
-						return "secret", []byte("data"), nil
+						return Secret{ID: "secret", Data: []byte("data")}, nil
 					}
 				}, auth.APIKey("apikey"))
 				if state != "waiting for initial secret" {
@@ -193,18 +193,18 @@ func TestBackgroundRefreshKeepsValidSecretAvailable(t *testing.T) {
 				unblock := sync.OnceFunc(func() { close(release) })
 				defer unblock()
 				calls := 0
-				sut := New(func(context.Context, auth.Credential) (string, []byte, error) {
+				sut := New(func(context.Context, auth.Credential) (Secret, error) {
 					calls++
 					if calls == 1 {
-						return "initial", []byte("initial data"), nil
+						return Secret{ID: "initial", Data: []byte("initial data")}, nil
 					}
 					if calls == 2 {
 						<-release
 						if fail {
-							return "", nil, errors.New("refresh failed")
+							return Secret{}, errors.New("refresh failed")
 						}
 					}
-					return "refreshed", []byte("refreshed data"), nil
+					return Secret{ID: "refreshed", Data: []byte("refreshed data")}, nil
 				}, auth.APIKey("key"))
 				initial, err := sut.LatestSecret(t.Context())
 				require.NoError(t, err)
@@ -255,13 +255,13 @@ func TestExpiredSecretWaiters(t *testing.T) {
 		unblock := sync.OnceFunc(func() { close(release) })
 		defer unblock()
 		calls := 0
-		sut := New(func(context.Context, auth.Credential) (string, []byte, error) {
+		sut := New(func(context.Context, auth.Credential) (Secret, error) {
 			calls++
 			if calls == 1 {
-				return "initial", nil, nil
+				return Secret{ID: "initial"}, nil
 			}
 			<-release
-			return "replacement", []byte("new data"), nil
+			return Secret{ID: "replacement", Data: []byte("new data")}, nil
 		}, auth.APIKey("key"))
 		_, err := sut.LatestSecret(t.Context())
 		require.NoError(t, err)
@@ -314,11 +314,11 @@ func TestExpiredSecretWaiters(t *testing.T) {
 
 func TestUnauthorizedRefresh(t *testing.T) {
 	unauthorized := false
-	sut := New(func(context.Context, auth.Credential) (string, []byte, error) {
+	sut := New(func(context.Context, auth.Credential) (Secret, error) {
 		if unauthorized {
-			return "", nil, httpapi.ErrUnauthorized
+			return Secret{}, httpapi.ErrUnauthorized
 		}
-		return "initial", nil, nil
+		return Secret{ID: "initial"}, nil
 	}, auth.APIKey("key"))
 	_, err := sut.LatestSecret(t.Context())
 	require.NoError(t, err)
@@ -368,12 +368,12 @@ type updateCounter struct {
 	err      error
 }
 
-func (f *updateCounter) UpdateFn(_ context.Context, cred auth.Credential) (string, []byte, error) {
+func (f *updateCounter) UpdateFn(_ context.Context, cred auth.Credential) (Secret, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.isCalled++
 	f.lastCred = cred
-	return "", nil, f.err
+	return Secret{}, f.err
 }
 
 func (f *updateCounter) calls() int {

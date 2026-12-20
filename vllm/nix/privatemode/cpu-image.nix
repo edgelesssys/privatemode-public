@@ -12,8 +12,8 @@ let
   # version metadata with the fork's Python sources.
   base = pkgs.dockerTools.pullImage {
     imageName = "vllm/vllm-openai-cpu";
-    imageDigest = "sha256:1640fdc27ae499572f611ffd4dc55e0b07ce97608f33566d5834c98671b115d4";
-    sha256 = "sha256-n87oCXuKDqHtJPF5uk/ISkxyM0wcwNBg82x4kWHi0XE=";
+    imageDigest = "sha256:b7ab9181b53ef5c88629acc750b1a701658b92aa10c4d916cca53d7282308710";
+    sha256 = "sha256-QI832CNPRmk6taFKKXsnuiu3XjoJa3EfZGKEQe4OVXg=";
     finalImageTag = "v${version}";
     os = "linux";
     arch = "amd64";
@@ -21,14 +21,14 @@ let
   patchedPython =
     pkgs.runCommand "vllm-${version}-cpu-patched-python"
       {
-        nativeBuildInputs = [ pkgs.python312 ];
+        nativeBuildInputs = [ pkgs.python314 ];
       }
       ''
-        mkdir -p "$out/opt/venv/lib/python3.12/site-packages"
+        mkdir -p "$out/opt/venv/lib/python3.14/site-packages"
         python - ${base} "$out" ${src} <<'PY'
         import json, pathlib, runpy, shutil, sys, tarfile
         root = pathlib.Path(sys.argv[2])
-        prefix = "opt/venv/lib/python3.12/site-packages/vllm/"
+        prefix = "opt/venv/lib/python3.14/site-packages/vllm/"
         with tarfile.open(sys.argv[1]) as image:
             manifest = json.load(image.extractfile("manifest.json"))
             for layer in manifest[0]["Layers"]:
@@ -53,10 +53,10 @@ let
             shutil.copyfile(source, target)
         assert version.read_bytes() == original_version
         PY
-        cp ${pythonSupport}/* "$out/opt/venv/lib/python3.12/site-packages/"
-        python -m zipfile -e ${statLoggerWheel}/*.whl "$out/opt/venv/lib/python3.12/site-packages"
-        python -m zipfile -e ${mediaConnectorWheel}/*.whl "$out/opt/venv/lib/python3.12/site-packages"
-        python -m compileall -q "$out/opt/venv/lib/python3.12/site-packages"
+        cp ${pythonSupport}/* "$out/opt/venv/lib/python3.14/site-packages/"
+        python -m zipfile -e ${statLoggerWheel}/*.whl "$out/opt/venv/lib/python3.14/site-packages"
+        python -m zipfile -e ${mediaConnectorWheel}/*.whl "$out/opt/venv/lib/python3.14/site-packages"
+        python -m compileall -q "$out/opt/venv/lib/python3.14/site-packages"
         find "$out" -type d -name __pycache__ -prune -exec rm -r {} +
       '';
 in

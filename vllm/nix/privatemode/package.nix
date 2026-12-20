@@ -3,12 +3,15 @@
   lib ? pkgs.lib,
 }:
 let
-  version = "0.34.0";
+  version = "0.35.0";
   lock = builtins.fromJSON (builtins.readFile ./wheels.json);
   wheels = map (
     wheel:
     pkgs.fetchurl {
       inherit (wheel) url sha256;
+      # uv checks the filename against the wheel's version, so a local version
+      # (torch 2.14.0+cu132) must keep its "+".
+      name = lib.replaceStrings [ "%2B" ] [ "+" ] (builtins.baseNameOf wheel.url);
     }
   ) lock;
 in
@@ -41,7 +44,7 @@ rec {
     dontBuild = true;
     nativeBuildInputs = with pkgs; [
       uv
-      python312
+      python314
       autoPatchelfHook
     ];
     buildInputs = with pkgs; [
@@ -79,24 +82,24 @@ rec {
       # Installer metadata records scratch paths and wheel ctimes, which
       # differ across stores. Provenance is already pinned in wheels.json.
       uv pip install --offline --no-cache --no-deps --no-index --no-installer-metadata \
-        --python ${pkgs.python312}/bin/python3 --prefix "$out" \
+        --python ${pkgs.python314}/bin/python3 --prefix "$out" \
         wheels/*.whl
       runHook postInstall
     '';
     doInstallCheck = true;
     installCheckPhase = ''
       runHook preInstallCheck
-      export PYTHONPATH="$out/${pkgs.python312.sitePackages}"
-      python -c 'import torch; assert torch.__version__.split("+")[0] == "2.14.0"; assert torch.version.cuda == "13.0"; print("PyTorch", torch.__version__, "CUDA", torch.version.cuda)'
+      export PYTHONPATH="$out/${pkgs.python314.sitePackages}"
+      python -c 'import torch; assert torch.__version__.split("+")[0] == "2.14.0"; assert torch.version.cuda == "13.2"; print("PyTorch", torch.__version__, "CUDA", torch.version.cuda)'
       runHook postInstallCheck
     '';
   };
 
   cudaToolkit = pkgs.symlinkJoin {
-    name = "vllm-cuda-toolkit-13.0.3";
+    name = "vllm-cuda-toolkit-13.2.2";
     paths =
       lib.concatMap (package: map (output: package.${output}) package.outputs) (
-        with pkgs.cudaPackages_13_0;
+        with pkgs.cudaPackages_13_2;
         [
           cuda_nvcc
           cuda_cudart
@@ -106,32 +109,32 @@ rec {
           cccl
         ]
       )
-      ++ [ "${buildEnvironment}/${pkgs.python312.sitePackages}/nvidia/cu13" ];
+      ++ [ "${buildEnvironment}/${pkgs.python314.sitePackages}/nvidia/cu13" ];
   };
 
   cargoDeps = pkgs.rustPlatform.fetchCargoVendor {
     name = "vllm-${version}-cargo-deps";
     inherit src;
     cargoRoot = "rust";
-    hash = "sha256-XCll/r1RVMbRZtb6AV3ItIE3L0ahemx0Dvzao+NbZkM=";
+    hash = "sha256-1jOWcegpPbyxfx9gpaK92zAITIAd9NHPAj25p5BmUf4=";
   };
 
   kernelSources = import ./sources.nix { inherit pkgs; };
 
-  cudaExtensions = pkgs.cudaPackages_13_0.backendStdenv.mkDerivation {
+  cudaExtensions = pkgs.cudaPackages_13_2.backendStdenv.mkDerivation {
     name = "vllm-${version}-cuda-extensions-h100-b200-b300";
     inherit src;
     nativeBuildInputs = with pkgs; [
       cmake
       ninja
-      python312
+      python314
     ];
     buildInputs = with pkgs; [
       cudaToolkit
       elfutils
     ];
     env = {
-      PYTHONPATH = "${buildEnvironment}/${pkgs.python312.sitePackages}";
+      PYTHONPATH = "${buildEnvironment}/${pkgs.python314.sitePackages}";
       PYTHONDONTWRITEBYTECODE = "1";
       CUDA_HOME = "${cudaToolkit}";
       CUDA_PATH = "${cudaToolkit}";
@@ -179,7 +182,7 @@ rec {
       ninja -j1 _deep_gemm_C
     '';
     cmakeFlags = [
-      "-DVLLM_PYTHON_EXECUTABLE=${pkgs.python312}/bin/python3"
+      "-DVLLM_PYTHON_EXECUTABLE=${pkgs.python314}/bin/python3"
       "-DCUDA_TOOLKIT_ROOT_DIR=${cudaToolkit}"
       "-DCMAKE_CUDA_COMPILER=${cudaToolkit}/bin/nvcc"
       # Extended-lambda device symbols include a PID even with object-directory
@@ -194,7 +197,7 @@ rec {
         exit 1
       ''}"
       "-DCMAKE_BUILD_WITH_INSTALL_RPATH=ON"
-      "-DCMAKE_INSTALL_RPATH=${buildEnvironment}/${pkgs.python312.sitePackages}/torch/lib"
+      "-DCMAKE_INSTALL_RPATH=${buildEnvironment}/${pkgs.python314.sitePackages}/torch/lib"
       "-DVLLM_TARGET_DEVICE=cuda"
       # CUDA 13 upstream maps 10.3 to 10.0 generic/family-compatible kernels.
       "-DTORCH_CUDA_ARCH_LIST=9.0;10.0;10.3"
@@ -237,7 +240,7 @@ rec {
       pkg-config
       cmake
       perl
-      python312
+      python314
     ];
     # pcre2-sys's vendored build enumerates C files without sorting them,
     # making the linked binary depend on filesystem directory order.
@@ -246,7 +249,7 @@ rec {
       pcre2
     ];
     env = {
-      PYTHONPATH = "${buildEnvironment}/${pkgs.python312.sitePackages}";
+      PYTHONPATH = "${buildEnvironment}/${pkgs.python314.sitePackages}";
       PYTHONDONTWRITEBYTECODE = "1";
       CARGO_NET_OFFLINE = "true";
       CARGO_BUILD_JOBS = "8";
@@ -282,9 +285,9 @@ rec {
   pythonWheel = pkgs.stdenvNoCC.mkDerivation {
     name = "vllm-${version}-h100-b200-b300-wheel";
     inherit src;
-    nativeBuildInputs = [ pkgs.python312 ];
+    nativeBuildInputs = [ pkgs.python314 ];
     env = {
-      PYTHONPATH = "${buildEnvironment}/${pkgs.python312.sitePackages}";
+      PYTHONPATH = "${buildEnvironment}/${pkgs.python314.sitePackages}";
       PYTHONDONTWRITEBYTECODE = "1";
       VLLM_NATIVE_OUTPUTS = "${cudaExtensions}:${rustArtifacts}";
       VLLM_VERSION_OVERRIDE = version;

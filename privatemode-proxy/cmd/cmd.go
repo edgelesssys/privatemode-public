@@ -35,6 +35,7 @@ var (
 	apiKeyStr                     string
 	apiKeyFallback                string
 	deferAttestation              bool
+	experimentalWebSearch         bool
 	workspace                     string
 	apiEndpoint                   string
 	listenAddress                 string
@@ -48,6 +49,7 @@ var (
 	dumpRequests                  bool
 	corsAllowedOrigins            []string
 	clientID                      string
+	checkAPIKeyBeforeBody         bool
 	modelsDocumentPath            string
 	timeoutRead                   time.Duration
 	timeoutReadHeader             time.Duration
@@ -91,6 +93,9 @@ func New() *cobra.Command {
 	cmd.Flags().BoolVar(&deferAttestation, "defer-attestation", false,
 		"Defer attestation until the first request that requires encryption.")
 	must(cmd.Flags().MarkHidden("defer-attestation"))
+	cmd.Flags().BoolVar(&experimentalWebSearch, "experimental-web-search", false,
+		"Allow chat requests to send model-generated search queries to Exa outside the encrypted conversation.")
+	must(cmd.Flags().MarkHidden("experimental-web-search"))
 	cmd.Flags().StringVar(&apiKeyFallback, "api-key-fallback", string(server.APIKeyFallbackNever),
 		"When to use the configured API key for forwarded requests: never, always, or if-placeholder (only when the API key in the request is 'placeholder').")
 	must(cmd.RegisterFlagCompletionFunc("api-key-fallback", cobra.FixedCompletions([]string{
@@ -141,6 +146,9 @@ func New() *cobra.Command {
 	must(cmd.Flags().MarkHidden("cdn-base-url"))
 
 	// Hosted deployments
+	cmd.Flags().BoolVar(&checkAPIKeyBeforeBody, "check-api-key-before-body", false,
+		"Check the request's effective Bearer API key with the API gateway before reading the request body.")
+	must(cmd.Flags().MarkHidden("check-api-key-before-body"))
 	cmd.Flags().StringVar(&clientID, "client-id", constants.PrivatemodeClientProxy,
 		"Value of the Privatemode-Client header sent to the API. Identifies a hosted proxy deployment in the API logs.")
 	must(cmd.Flags().MarkHidden("client-id"))
@@ -265,6 +273,7 @@ func runProxy(cmd *cobra.Command, _ []string) error {
 		APIKey:                        apiKey,
 		APIKeyFallback:                fallback,
 		DeferAttestation:              deferAttestation,
+		ExperimentalWebSearch:         experimentalWebSearch,
 		TimeoutRead:                   timeoutRead,
 		TimeoutReadHeader:             timeoutReadHeader,
 		TimeoutWrite:                  timeoutWrite,
@@ -283,8 +292,9 @@ func runProxy(cmd *cobra.Command, _ []string) error {
 			}
 			return ""
 		}(),
-		ClientID:       clientID,
-		ModelsDocument: modelsDocument,
+		ClientID:              clientID,
+		CheckAPIKeyBeforeBody: checkAPIKeyBeforeBody,
+		ModelsDocument:        modelsDocument,
 	}
 	apiClient := setup.NewAPIClient(flags)
 	manager, _, err := setup.SecretManager(cmd.Context(), flags, apiClient, log)

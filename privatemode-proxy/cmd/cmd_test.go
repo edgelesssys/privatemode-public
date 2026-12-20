@@ -24,9 +24,10 @@ func TestFlagHelp(t *testing.T) {
 			assert.False(t, unicode.IsUpper(r), flag.Name)
 		}
 	})
-	for _, name := range []string{"insecure-api-connection", "cdn-base-url", "defer-attestation"} {
+	for _, name := range []string{"insecure-api-connection", "cdn-base-url", "defer-attestation", "experimental-web-search"} {
 		assert.True(t, cmd.Flags().Lookup(name).Hidden, name)
 	}
+	assert.False(t, experimentalWebSearch)
 	var output bytes.Buffer
 	cmd.SetOut(&output)
 	cmd.SetArgs([]string{"--help"})

@@ -16,6 +16,8 @@ from typing import Final, Literal, TypeAlias, TypeVar, cast
 
 import numpy as np
 from fastapi import Request
+from mistral_common.tokens.tokenizers.base import SpecialTokenPolicy
+from mistral_common.tokens.tokenizers.tekken import Tekkenizer
 from transformers import PreTrainedTokenizerBase
 
 import vllm.envs as envs
@@ -27,7 +29,7 @@ from vllm.entrypoints.generate.base.protocol import (
 from vllm.entrypoints.generate.base.serving import GenerateBaseServing
 from vllm.entrypoints.openai.models.serving import OpenAIServingModels
 from vllm.entrypoints.serve.engine.protocol import ErrorResponse, UsageInfo
-from vllm.entrypoints.serve.engine.typing import SpeechToTextRequest
+from vllm.entrypoints.serve.engine.types import SpeechToTextRequest
 from vllm.entrypoints.serve.utils.api_utils import get_max_tokens
 from vllm.entrypoints.serve.utils.request_logger import RequestLogger
 from vllm.exceptions import VLLMServerError, VLLMValidationError
@@ -88,7 +90,7 @@ def asr_inter_chunk_separator(
 ) -> str:
     """Space to insert between ASR text chunks for streaming and non-streaming join.
 
-    Languages in ``no_space_languages`` (e.g. Chinese, Japanese) use an empty
+    Languages in `no_space_languages` (e.g. Chinese, Japanese) use an empty
     separator; others use a single ASCII space.
     """
     return "" if language and language.lower() in no_space_languages else " "
@@ -107,58 +109,32 @@ def voxtralInitTokens(tokenizer: PreTrainedTokenizerBase) -> list[int]:
     return res
 
 
-def _token_ids_to_token_strs(
+def _token_ids_to_token_bytes(
     tokenizer: PreTrainedTokenizerBase,
     token_ids: list[int],
-) -> list[str]:
-    """Best-effort conversion from token ids to per-id token strings.
+) -> list[bytes]:
+    """Convert token ids to per-id UTF-8 token bytes, including special tokens.
 
-    Some tokenizer implementations / type stubs can confuse static checkers or
-    return odd shapes for bulk conversion. This helper centralizes the runtime
-    behavior and keeps the rest of the code clean.
+    A single entry may hold an incomplete character, so join entries before
+    decoding.
 
-    Raises an exception if the tokenizer doesn't expose a callable
-    `convert_ids_to_tokens`, or if conversion fails to align.
+    Raises:
+        TypeError: If the tokenizer is not backed by Tekken.
+
     """
-    convert_attr = getattr(tokenizer, "convert_ids_to_tokens", None)
-    if not callable(convert_attr):
-        raise ValueError(
-            "Tokenizer does not have a callable "
-            "`convert_ids_to_tokens` method for token id to string conversion."
-        )
+    tekkenizer = getattr(tokenizer, "tokenizer", None)
+    if not isinstance(tekkenizer, Tekkenizer):
+        raise TypeError(f"Expected a Tekken tokenizer, got {type(tokenizer)}.")
 
-    # NOTE: Some versions of `transformers` ship type stubs that confuse
-    # static checkers into thinking `convert_ids_to_tokens` is not callable.
-    convert_ids_to_tokens_fn = cast(
-        Callable[[list[int]], str | list[str]],
-        convert_attr,
-    )
-
-    token_strs_raw = convert_ids_to_tokens_fn(token_ids)
-    token_strs: list[str] = []
-    if isinstance(token_strs_raw, list) and len(token_strs_raw) == len(token_ids):
-        token_strs = [str(t) for t in token_strs_raw]
-    else:
-        # Best-effort alignment: fall back to per-id conversion.
-        for tid in token_ids:
-            per_raw = convert_ids_to_tokens_fn([tid])
-            if isinstance(per_raw, list) and per_raw:
-                token_strs.append(str(per_raw[0]))
-            elif isinstance(per_raw, str):
-                token_strs.append(per_raw)
-            else:
-                token_strs.append(str(per_raw))
-
-    if len(token_strs) != len(token_ids):
-        raise ValueError(
-            "Tokenizer `convert_ids_to_tokens` returned unexpected number of tokens."
-        )
-    return token_strs
+    return [
+        tekkenizer.id_to_byte_piece(token_id, SpecialTokenPolicy.KEEP)
+        for token_id in token_ids
+    ]
 
 
 def _parse_verbose_json_voxtral(
     token_ids: list[int],
-    token_strs: list[str],
+    token_bytes: list[bytes],
     *,
     start_time: float,
 ) -> list[tuple[float, float, str, list[int], list[int]]]:
@@ -171,12 +147,12 @@ def _parse_verbose_json_voxtral(
 
     Returns (start, end, text, token_ids, indices_in_token_ids_list) segments.
     """
-    n = min(len(token_strs), len(token_ids))
+    n = min(len(token_bytes), len(token_ids))
 
-    def _parse_timestamp_seconds(ts_text: str) -> float | None:
+    def _parse_timestamp_seconds(ts_text: bytes) -> float | None:
         """Parse timestamp string like '00:01.5' to total seconds."""
         try:
-            parts = ts_text.strip().split(":")
+            parts = ts_text.strip().split(b":")
             if len(parts) != 2:
                 return None
 
@@ -184,27 +160,27 @@ def _parse_verbose_json_voxtral(
         except Exception:
             return None
 
-    def _consume_tag_at(i: int) -> tuple[int, str, bool, float] | None:
+    def _consume_tag_at(i: int) -> tuple[int, bytes, bool, float] | None:
         """If a timestamp tag starts at i, return seconds."""
-        if i >= len(token_strs) or "<" not in token_strs[i]:
+        if i >= len(token_bytes) or b"<" not in token_bytes[i]:
             return None
 
-        lookahead = "".join(token_strs[i : i + 10])
-        end_idx = lookahead.find(">")
+        lookahead = b"".join(token_bytes[i : i + 10])
+        end_idx = lookahead.find(b">")
         if end_idx == -1:
             return None
 
-        next_i = len(token_strs)
-        for idx in range(i + 1, len(token_strs)):
-            if ">" in token_strs[idx]:
+        next_i = len(token_bytes)
+        for idx in range(i + 1, len(token_bytes)):
+            if b">" in token_bytes[idx]:
                 next_i = idx + 1
                 break
 
-        start_idx = lookahead.find("<")
+        start_idx = lookahead.find(b"<")
         prefix_text = lookahead[:start_idx]
         tag_text = lookahead[start_idx + 1 : end_idx]
-        is_close = tag_text.startswith("/")
-        tag_text = tag_text.lstrip("/")
+        is_close = tag_text.startswith(b"/")
+        tag_text = tag_text.lstrip(b"/")
 
         seconds = _parse_timestamp_seconds(tag_text)
         if seconds is None:
@@ -214,7 +190,7 @@ def _parse_verbose_json_voxtral(
 
     segments: list[tuple[float, float, str, list[int], list[int]]] = []
     current_start: float | None = None
-    current_text_parts: list[str] = []
+    current_text_parts: list[bytes] = []
     current_token_ids: list[int] = []
     current_indices: list[int] = []
 
@@ -225,7 +201,7 @@ def _parse_verbose_json_voxtral(
                 (
                     current_start,
                     start_time + end_seconds,
-                    "".join(current_text_parts),
+                    b"".join(current_text_parts).decode("utf-8", errors="replace"),
                     current_token_ids,
                     current_indices,
                 )
@@ -233,7 +209,7 @@ def _parse_verbose_json_voxtral(
 
     i = 0
     while i < n:
-        token_text = token_strs[i]
+        token_text = token_bytes[i]
         token_id = token_ids[i]
 
         consumed = _consume_tag_at(i)
@@ -394,12 +370,13 @@ class SpeechToTextBaseServing(GenerateBaseServing):
         self,
         audio_chunk: np.ndarray,
         request_id: str,
+        data_parallel_rank: int | None = None,
     ) -> str:
         """Auto-detect the spoken language from an audio chunk.
 
         Delegates prompt construction and output parsing to the model class
-        via ``get_language_detection_prompt`` and
-        ``parse_language_detection_output``.
+        via `get_language_detection_prompt` and
+        `parse_language_detection_output`.
         """
         prompt = self.model_cls.get_language_detection_prompt(
             audio_chunk,
@@ -419,6 +396,7 @@ class SpeechToTextBaseServing(GenerateBaseServing):
             prompt,
             sampling_params,
             request_id,
+            data_parallel_rank=data_parallel_rank,
         )
 
         try:
@@ -447,6 +425,7 @@ class SpeechToTextBaseServing(GenerateBaseServing):
         request: SpeechToTextRequest,
         audio_data: bytes,
         request_id: str,
+        data_parallel_rank: int | None = None,
     ) -> tuple[list[EngineInput], float, list[float]]:
         # Validate request
         request.language = self.model_cls.validate_language(request.language)
@@ -471,7 +450,9 @@ class SpeechToTextBaseServing(GenerateBaseServing):
         ):
             # Auto-detect language from the first chunk.
             request.language = await self._detect_language(
-                chunks[0], f"{request_id}-lang_detect"
+                chunks[0],
+                f"{request_id}-lang_detect",
+                data_parallel_rank=data_parallel_rank,
             )
 
         parsed_prompts: list[DictPrompt] = []
@@ -576,7 +557,7 @@ class SpeechToTextBaseServing(GenerateBaseServing):
             token_ids_list = voxtralInitTokens(self.tokenizer) + token_ids
             spans = _parse_verbose_json_voxtral(
                 token_ids_list,
-                _token_ids_to_token_strs(self.tokenizer, token_ids_list),
+                _token_ids_to_token_bytes(self.tokenizer, token_ids_list),
                 start_time=start_time,
             )
 
@@ -726,12 +707,9 @@ class SpeechToTextBaseServing(GenerateBaseServing):
                 f"Currently do not support diarized_json for {request.model}"
             )
 
-        if (
-            request.response_format in {"verbose_json", "diarized_json"}
-            and request.stream
-        ):
+        if request.response_format == "verbose_json" and request.stream:
             return self.create_error_response(
-                f"{request.response_format} format doesn't support streaming case"
+                "verbose_json format doesn't support streaming case"
             )
         request_id = f"{self.task_type}-{self._base_request_id(raw_request)}"
 
@@ -741,6 +719,8 @@ class SpeechToTextBaseServing(GenerateBaseServing):
 
         lora_request = self._maybe_get_adapters(request)
 
+        data_parallel_rank = self._get_data_parallel_rank(raw_request)
+
         (
             engine_inputs,
             duration_s,
@@ -749,6 +729,7 @@ class SpeechToTextBaseServing(GenerateBaseServing):
             request=request,
             audio_data=audio_data,
             request_id=request_id,
+            data_parallel_rank=data_parallel_rank,
         )
 
         # Schedule the request and get the result generator.
@@ -765,11 +746,13 @@ class SpeechToTextBaseServing(GenerateBaseServing):
         # constrained by the size of the input audio, which is mapped to a
         # fixed-size log-mel-spectogram. Still, allow for fewer tokens to be
         # generated by respecting the extra completion tokens arg.
+        # A checkpoint's default output limit is for a chunk, not a whole recording
+        is_chunked = self.asr_config.max_audio_clip_s is not None
         max_tokens = get_max_tokens(
             max_model_len,
             request.max_completion_tokens,
             input_len,
-            self.default_sampling_params,
+            self.default_sampling_params if is_chunked else {},
         )
 
         if request.use_beam_search:
@@ -812,6 +795,7 @@ class SpeechToTextBaseServing(GenerateBaseServing):
                         request_id=request_id_item,
                         lora_request=lora_request,
                         trace_headers=trace_headers,
+                        data_parallel_rank=data_parallel_rank,
                     )
                 else:
                     generator = self.engine_client.generate(
@@ -820,6 +804,7 @@ class SpeechToTextBaseServing(GenerateBaseServing):
                         request_id_item,
                         lora_request=lora_request,
                         trace_headers=trace_headers,
+                        data_parallel_rank=data_parallel_rank,
                     )
 
                 list_result_generator.append(generator)
@@ -881,10 +866,12 @@ class SpeechToTextBaseServing(GenerateBaseServing):
 
                     chunk_segment_parts[idx].extend(segments)
                     chunk_text_parts[idx].extend([seg.text for seg in segments])
+                elif request.response_format == "diarized_json":
+                    chunk_text_parts[idx].append(op.outputs[0].text)
                 else:
                     raw_text = op.outputs[0].text
                     chunk_text_parts[idx].append(
-                        self.model_cls.post_process_output(raw_text)
+                        self.model_cls.post_process_output(raw_text, self.model_config)
                     )
             total_segments = [
                 segment
@@ -902,7 +889,9 @@ class SpeechToTextBaseServing(GenerateBaseServing):
                     "seconds": int(math.ceil(duration_s)),
                 }
                 if request.response_format == "diarized_json":
-                    diarized_segments = self.model_cls.parse_diarized_transcript(text)
+                    diarized_segments = self.model_cls.parse_diarized_transcript(
+                        text, self.model_config
+                    )
                     if not diarized_segments:
                         return self.create_error_response(
                             "Model output did not contain a valid diarized transcript"

@@ -128,6 +128,8 @@ func TestModelsEndpointRouting(t *testing.T) {
 
 			backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				assert.False(tc.withDocument, "document requests must not be forwarded")
+				w.Header().Set(constants.PrivatemodeSecretIDHeader, "upstream-id")
+				w.Header().Set(constants.PrivatemodeManifestDigestHeader, "upstream-digest")
 				if r.URL.Path == constants.OpenAIModelsEndpoint+"/forwarded" {
 					_, _ = w.Write([]byte(forwardedModel))
 					return
@@ -151,6 +153,8 @@ func TestModelsEndpointRouting(t *testing.T) {
 			sut.GetHandler().ServeHTTP(resp, req)
 
 			assert.Equal(tc.wantCode, resp.Code)
+			assert.Empty(resp.Result().Header.Values(constants.PrivatemodeSecretIDHeader))
+			assert.Empty(resp.Result().Header.Values(constants.PrivatemodeManifestDigestHeader))
 			if tc.wantCode == http.StatusOK {
 				assert.Equal(tc.wantBody, resp.Body.String())
 			}

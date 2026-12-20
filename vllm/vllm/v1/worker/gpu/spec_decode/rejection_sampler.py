@@ -1,5 +1,10 @@
-# SPDX-License-Identifier: Apache-2.0
-# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
+# Copyright Edgeless Systems GmbH.
+# Copyright contributors to the vLLM project.
+#
+# Based on Apache-2.0 licensed code from vLLM.
+# Modifications by Edgeless Systems GmbH are proprietary.
+# See LICENSE and vllm/LICENSE.upstream
+
 from collections.abc import Iterable, Iterator
 from typing import Any
 
@@ -179,6 +184,9 @@ class RejectionSampler:
                 dtype=torch.float32,
                 device=device,
             )
+            # Optional FLy cost overlay: entropy is computed but never defers.
+            if spec_config.fly_window_size is not None:
+                self.fly_window_size = spec_config.fly_window_size
         elif rejection_sample_method == "block":
             self.use_block_verification = True
         elif rejection_sample_method == "fly":
@@ -246,6 +254,9 @@ class RejectionSampler:
             expanded_idx_mapping, expanded_local_pos, draft_sampled
         )
         watermarking_skip_mask = (contexts < 0).any(dim=-1)
+        delayed = self.sampler._get_delayed(expanded_idx_mapping, expanded_local_pos)
+        if delayed is not None:
+            watermarking_skip_mask |= delayed
         if self.sampler.deduplicate_contexts != "none":
             watermarking_skip_mask |= self.sampler._get_repeated_contexts(
                 expanded_idx_mapping, contexts, expanded_local_pos

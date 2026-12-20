@@ -14,6 +14,7 @@ import (
 	"github.com/avast/retry-go/v5"
 	"github.com/edgelesssys/continuum/internal/oss/attest"
 	"github.com/edgelesssys/continuum/internal/oss/auth"
+	"github.com/edgelesssys/continuum/internal/oss/secretmanager"
 )
 
 // Updater implements how to update prompt secrets when the underlying Privatemode deployment is updated. It is not thread-safe.
@@ -53,7 +54,8 @@ func New(ssClient ssClient, caGetter CAGetter, log *slog.Logger) *Updater {
 }
 
 // UpdateSecret implements how to update prompt secrets when the underlying Privatemode deployment is updated.
-func (s *Updater) UpdateSecret(ctx context.Context, cred auth.Credential) (id string, data []byte, retErr error) {
+func (s *Updater) UpdateSecret(ctx context.Context, cred auth.Credential) (secretmanager.Secret, error) {
+	var secret secretmanager.Secret
 	// Bound the whole refresh, including attestation, key exchange, and retries.
 	// A stalled upstream must not prevent subsequent refresh attempts indefinitely.
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
@@ -71,7 +73,7 @@ func (s *Updater) UpdateSecret(ctx context.Context, cred auth.Credential) (id st
 			}
 		}
 		var err error
-		id, data, err = s.ssClient.ExchangeSecret(ctx, s.meshCA, cred)
+		secret.ID, secret.Data, err = s.ssClient.ExchangeSecret(ctx, s.meshCA, cred)
 		if err == nil {
 			return nil
 		}
@@ -79,12 +81,12 @@ func (s *Updater) UpdateSecret(ctx context.Context, cred auth.Credential) (id st
 		if err := s.updateCA(ctx, cred); err != nil {
 			return err
 		}
-		id, data, err = s.ssClient.ExchangeSecret(ctx, s.meshCA, cred)
+		secret.ID, secret.Data, err = s.ssClient.ExchangeSecret(ctx, s.meshCA, cred)
 		return err
 	}); err != nil {
-		return "", nil, fmt.Errorf("setting secrets: %w", err)
+		return secretmanager.Secret{}, fmt.Errorf("setting secrets: %w", err)
 	}
-	return id, data, nil
+	return secret, nil
 }
 
 func (s *Updater) updateCA(ctx context.Context, cred auth.Credential) error {

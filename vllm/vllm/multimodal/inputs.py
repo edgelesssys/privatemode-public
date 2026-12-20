@@ -345,7 +345,7 @@ def batched_tensors_equal(a: BatchedTensorInputs, b: BatchedTensorInputs) -> boo
     return all(k in b and nested_tensors_equal(a[k], b[k]) for k in a)
 
 
-@dataclass
+@dataclass(slots=True)
 class MultiModalFeatureSpec:
     """Represents a single multimodal input with its processed data and metadata.
 
@@ -377,6 +377,16 @@ class MultiModalFeatureSpec:
     mm_hash: str | None = None
     """The hash for caching processor outputs (without LoRA prefix)."""
 
+    skip_mm_cache: bool = False
+    """
+    If true, skip the multimodal processor cache for this item/feature so
+    pre-rendered or unrecorded features do not insert into or evict entries
+    from the receiver cache.
+    """
+
+    is_metadata_only: bool = False
+    """Whether `data` only supplies the layout, not inputs for the encoder."""
+
     def anon_repr(self) -> str:
         """Version of repr with tensor data and hashes replaced by placeholders."""
         data_repr = (
@@ -398,7 +408,9 @@ class MultiModalFeatureSpec:
             f"identifier={anon_mm_hash(self.identifier)},"
             f"mm_position=PlaceholderRange(offset={pos.offset}, "
             f"length={pos.length}, is_embed={is_embed}),"
-            f"mm_hash={anon_mm_hash(self.mm_hash)})"
+            f"mm_hash={anon_mm_hash(self.mm_hash)},"
+            f"skip_mm_cache={self.skip_mm_cache},"
+            f"is_metadata_only={self.is_metadata_only})"
         )
 
     @staticmethod
@@ -415,7 +427,7 @@ class MultiModalFeatureSpec:
         return dict(kwargs)
 
 
-@dataclass
+@dataclass(slots=True)
 class MultiModalFieldElem:
     """Represents a processed keyword argument to pass to a model for a
     [`MultiModalKwargsItem`][vllm.multimodal.inputs.MultiModalKwargsItem].
@@ -435,6 +447,23 @@ class MultiModalFieldElem:
     """
     Defines how to combine the tensor data of this field with others
     in order to batch multi-modal items together for model inference.
+    """
+
+    skip_mm_cache: bool = False
+    """If True, this field carries its full tensor data for inference but must
+    not be inserted into, or update, the receiver-side multimodal LRU cache.
+
+    The combination of `data` and this flag encodes three states:
+
+    * `data` is a full tensor, `skip_mm_cache=False`: a normal item that
+      participates in both the sender and receiver LRU (insertion and update).
+    * `data=None`, `skip_mm_cache=False`: the sender has already cached
+      this item; the receiver resolves the data by hash from its cache.
+    * `data` is a full tensor, `skip_mm_cache=True`: an item rebuilt from
+      the render endpoint's `features`. It bypassed the sender cache, so it
+      must bypass the receiver cache as well; inserting it would evict P1
+      entries that the sender still believes are cached, causing a later
+      `MultiModalCacheMissError`.
     """
 
     def __eq__(self, other: object) -> bool:
@@ -530,6 +559,16 @@ class BaseMultiModalField(ABC):
         return _nested_tensors_h2d(out, device=device, pin_memory=pin_memory)
 
 
+def _promote_dtypes(tensors: Sequence[torch.Tensor]) -> torch.dtype:
+    # Match stack/cat promotion when preallocating their output.
+    it = iter(tensors)
+    dtype = next(it).dtype
+    for tensor in it:
+        if tensor.dtype != dtype:
+            dtype = torch.promote_types(dtype, tensor.dtype)
+    return dtype
+
+
 @dataclass(frozen=True, kw_only=True)
 class MultiModalBatchedField(BaseMultiModalField):
     """Info:
@@ -558,7 +597,9 @@ class MultiModalBatchedField(BaseMultiModalField):
             first_shape = batch[0].shape
             if all(elem.shape == first_shape for elem in batch):
                 out = batch[0].new_empty(
-                    (len(batch), *first_shape), pin_memory=pin_memory
+                    (len(batch), *first_shape),
+                    dtype=_promote_dtypes(batch),
+                    pin_memory=pin_memory,
                 )
                 return torch.stack(batch, out=out)
 
@@ -600,6 +641,7 @@ class MultiModalFlatField(BaseMultiModalField):
                 return batch[0]
 
             dim = self.dim + (self.dim < 0) * len(batch[0].shape)
+            dtype = _promote_dtypes(batch)
 
             def _shape_before_after(tensor: torch.Tensor):
                 return tensor.shape[:dim], tensor.shape[dim + 1 :]
@@ -610,7 +652,9 @@ class MultiModalFlatField(BaseMultiModalField):
                 shape_before, shape_after = first_shape
                 shape_concat = sum(item.shape[dim] for item in batch)
                 out = batch[0].new_empty(
-                    (*shape_before, shape_concat, *shape_after), pin_memory=pin_memory
+                    (*shape_before, shape_concat, *shape_after),
+                    dtype=dtype,
+                    pin_memory=pin_memory,
                 )
                 return torch.concat(batch, dim=self.dim, out=out)
 
@@ -632,7 +676,7 @@ class MultiModalFlatField(BaseMultiModalField):
                     max_sizes.append(max(t.shape[d] for t in batch))
 
             # Step 2: Create zero-initialized output tensor
-            out = batch[0].new_zeros(max_sizes, pin_memory=pin_memory)
+            out = batch[0].new_zeros(max_sizes, dtype=dtype, pin_memory=pin_memory)
 
             # Step 3: Slice-assign each tensor to its proper position
             concat_offset = 0
@@ -680,7 +724,7 @@ class MultiModalSharedField(BaseMultiModalField):
         return batch[0]
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class MultiModalFieldConfig:
     @staticmethod
     def batched(modality: str, *, keep_on_cpu: bool = False):

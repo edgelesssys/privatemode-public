@@ -46,13 +46,8 @@ func credentialFromArgs(authType, authValue string) (auth.Credential, error) {
 }
 
 type privatemodeWasmWrapper struct {
-	client *privatemode.Client
-}
-
-func newWasmWrapper() *privatemodeWasmWrapper {
-	return &privatemodeWasmWrapper{
-		client: privatemode.New(auth.Credential{}),
-	}
+	client                *privatemode.Client
+	experimentalWebSearch bool
 }
 
 // initialize returns a JS Promise that resolves when the Privatemode
@@ -84,7 +79,7 @@ func (w *privatemodeWasmWrapper) initialize(this js.Value, args []js.Value) any 
 			js.Global().Get("Error").New(fmt.Sprintf("building credential: %s", err)))
 	}
 
-	client := privatemode.New(cred).WithAPIBaseURL(apiBaseURL)
+	client := privatemode.New(cred).WithAPIBaseURL(apiBaseURL).WithExperimentalWebSearch(w.experimentalWebSearch)
 	if len(args) > 5 {
 		client = client.WithExtraHTTPHeaders(requestOptionsFromArg(args, 5).Header)
 	}
@@ -151,7 +146,7 @@ func (w *privatemodeWasmWrapper) initializeOffline(this js.Value, args []js.Valu
 		return js.Global().Get("Error").New(fmt.Sprintf("building credential: %s", err))
 	}
 
-	client := privatemode.New(cred).WithAPIBaseURL(apiBaseURL)
+	client := privatemode.New(cred).WithAPIBaseURL(apiBaseURL).WithExperimentalWebSearch(w.experimentalWebSearch)
 	if len(args) > 4 {
 		client = client.WithExtraHTTPHeaders(requestOptionsFromArg(args, 4).Header)
 	}
@@ -930,8 +925,11 @@ func (w *privatemodeWasmWrapper) importSecret(this js.Value, args []js.Value) an
 // independent Privatemode client. Keeping the wrapper in the method closures
 // ensures that authentication, endpoint, manifest, and secret state cannot be
 // overwritten by another JavaScript SDK client.
-func newClient(_ js.Value, _ []js.Value) any {
-	w := newWasmWrapper()
+func newClient(_ js.Value, args []js.Value) any {
+	w := &privatemodeWasmWrapper{
+		client:                privatemode.New(auth.Credential{}),
+		experimentalWebSearch: len(args) > 0 && args[0].Equal(js.ValueOf(true)),
+	}
 	client := js.Global().Get("Object").New()
 	var funcs []js.Func
 	register := func(name string, fn func(js.Value, []js.Value) any) {

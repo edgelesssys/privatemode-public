@@ -9,7 +9,7 @@
 }:
 let
   inherit (pkgs) lib;
-  cuda = pkgs.cudaPackages_13_0;
+  cuda = pkgs.cudaPackages_13_2;
   # GCC 15 uses GCC 16's newer libgcc, not its compiler executables or C++
   # headers. Keep the link-time CRT and archives as well as the shared runtime.
   gccLinkSupport =
@@ -41,7 +41,7 @@ let
       });
   # Supported CPython options: extensions link against shared libpython; JIT
   # still needs the public headers and sysconfig, not the static interpreter.
-  runtimePython = (pkgs.python312.override { stripTests = true; }).overrideAttrs (old: {
+  runtimePython = (pkgs.python314.override { stripTests = true; }).overrideAttrs (old: {
     configureFlags = old.configureFlags ++ [ "--without-static-libpython" ];
     # The debug output is not shipped, but its build-path DWARF otherwise gets
     # hashed into ELF build IDs that survive stripping in the runtime output.
@@ -50,9 +50,9 @@ let
   # Runtime JIT needs a compiler and headers, not the Torch build environment
   # or a second copy of NVRTC (provided by the pinned Python CUDA wheels).
   jitToolkit = pkgs.symlinkJoin {
-    name = "vllm-cuda-jit-toolkit-13.0.3";
+    name = "vllm-cuda-jit-toolkit-13.2.2";
     paths = lib.concatMap (package: map (output: package.${output}) package.outputs) (
-      with pkgs.cudaPackages_13_0;
+      with pkgs.cudaPackages_13_2;
       [
         runtimeNvcc
         cuda_cudart
@@ -97,8 +97,8 @@ let
     pkgs.stdenvNoCC.mkDerivation {
       name = "${name}-wheel";
       src = ./assets + "/${name}";
-      nativeBuildInputs = [ pkgs.python312 ];
-      PYTHONPATH = "${buildEnvironment}/${pkgs.python312.sitePackages}";
+      nativeBuildInputs = [ pkgs.python314 ];
+      PYTHONPATH = "${buildEnvironment}/${pkgs.python314.sitePackages}";
       dontConfigure = true;
       buildPhase = ''
         export HOME="$TMPDIR"
@@ -112,7 +112,7 @@ let
   # The .cwasm loads only with this exact Wasmtime: compile it with the wheel
   # the image installs, and pin the decoder wheel to it.
   wasmtime = lib.findFirst (wheel: wheel.name == "wasmtime") (throw "no wasmtime in lock") wheelLock;
-  audioDecoderPython = pkgs.python312.withPackages (p: [
+  audioDecoderPython = pkgs.python314.withPackages (p: [
     p.numpy
     p.pytest
   ]);
@@ -154,7 +154,7 @@ let
     '';
   };
   # The image decoder's stages, built as the audio decoder's above.
-  imageDecoderPython = pkgs.python312.withPackages (p: [
+  imageDecoderPython = pkgs.python314.withPackages (p: [
     p.numpy
     p.pillow
     p.pytest
@@ -248,7 +248,7 @@ rec {
       platforms = [ "x86_64-linux" ];
       mainProgram = "vllm";
     };
-    nativeBuildInputs = (lib.remove pkgs.python312 old.nativeBuildInputs) ++ [
+    nativeBuildInputs = (lib.remove pkgs.python314 old.nativeBuildInputs) ++ [
       runtimePython
       pkgs.makeWrapper
       pkgs.patch
@@ -290,11 +290,11 @@ rec {
       # engines, NVRTC and cuBLASLt, or NVRTC's dlopen of its builtins.
       # Append after autoPatchelf so these runtime-only paths survive fixup.
       fixRuntimeDlopenPaths() {
-        for file in "$out"/${pkgs.python312.sitePackages}/nvidia/cudnn/lib/*.so.9; do
+        for file in "$out"/${pkgs.python314.sitePackages}/nvidia/cudnn/lib/*.so.9; do
           patchelf --add-rpath '$ORIGIN:$ORIGIN/../../cu13/lib' "$file"
         done
         patchelf --add-rpath '$ORIGIN' \
-          "$out/${pkgs.python312.sitePackages}/nvidia/cu13/lib/libnvrtc.so.13"
+          "$out/${pkgs.python314.sitePackages}/nvidia/cu13/lib/libnvrtc.so.13"
       }
       postFixupHooks+=(fixRuntimeDlopenPaths)
       removeBuildReferences() {
@@ -329,38 +329,38 @@ rec {
         ${audioDecoderWheel}/*.whl ${imageDecoderWheel}/*.whl
       # The universal SoundFile wheel loads libsndfile through CFFI, so
       # autoPatchelf cannot discover it. Pin the fallback to our immutable ABI.
-      substituteInPlace "$out/${pkgs.python312.sitePackages}/soundfile.py" \
+      substituteInPlace "$out/${pkgs.python314.sitePackages}/soundfile.py" \
         --replace-fail "_explicit_libname = 'libsndfile.so'" \
           "_explicit_libname = '${lib.getLib pkgs.libsndfile}/lib/libsndfile.so.1'"
       # FlashInfer and torch-c-dlpack-ext ship different top-level PEP 517
       # build_backend.py files. Concurrent installation races over this unused
       # source-build helper; neither installed package imports it at runtime.
-      rm "$out/${pkgs.python312.sitePackages}/build_backend.py"
+      rm "$out/${pkgs.python314.sitePackages}/build_backend.py"
       # NIXL's wheel excludes these plugins' external vendor SDKs (see its
       # contrib/build-wheel.sh). None is used by the chart profiles. Omit the
       # unusable plugins, not their dependency errors; retain NIXL/UCX and all
       # plugins whose dependencies are actually packaged.
       for directory in nixl_cu13.libs/nixl .nixl_cu13.mesonpy.libs/plugins; do
-        rm "$out/${pkgs.python312.sitePackages}/$directory/"libplugin_{OBJ,INFINIA,GPUNETIO}.so \
-           "$out/${pkgs.python312.sitePackages}/$directory/libtelemetry_exporter_doca.so"
+        rm "$out/${pkgs.python314.sitePackages}/$directory/"libplugin_{OBJ,INFINIA,GPUNETIO}.so \
+           "$out/${pkgs.python314.sitePackages}/$directory/libtelemetry_exporter_doca.so"
       done
-      rm "$out/${pkgs.python312.sitePackages}/nixl_cu13.libs/ucx/"libuct_ib_mlx5_gdp.so*
+      rm "$out/${pkgs.python314.sitePackages}/nixl_cu13.libs/ucx/"libuct_ib_mlx5_gdp.so*
       # Keep every model/head-dimension/dtype selector variant for the three
       # GPU families, including shared SM100f and FP8 KV cache kernels.
       # Metadata/checksums stay byte-identical; artifact downloads are disabled.
-      python ${./prune-cubins.py} "$out/${pkgs.python312.sitePackages}" \
+      python ${./prune-cubins.py} "$out/${pkgs.python314.sitePackages}" \
         --delete \
         > "$TMPDIR/pruned-cubins.json"
-      cp ${pythonSupport}/* "$out/${pkgs.python312.sitePackages}/"
+      cp ${pythonSupport}/* "$out/${pkgs.python314.sitePackages}/"
       # This CUDA 13 image needs only CUTLASS's cu13 flavor. Upstream's
       # metapackage defaults to cu12 even with the cu13 extra; describe this
       # deliberate runtime specialization instead of retaining false metadata.
-      substituteInPlace "$out/${pkgs.python312.sitePackages}/nvidia_cutlass_dsl-4.8.0.dist-info/METADATA" \
+      substituteInPlace "$out/${pkgs.python314.sitePackages}/nvidia_cutlass_dsl-4.8.0.dist-info/METADATA" \
         --replace-fail 'Requires-Dist: nvidia-cutlass-dsl-libs-cu12==4.8.0' \
                        'Requires-Dist: nvidia-cutlass-dsl-libs-cu13==4.8.0'
       # Match upstream's CUDA-specific NIXL installation, without the unused
       # CUDA 12 backend. Its dispatcher selects cu13 from Torch's build version.
-      substituteInPlace "$out/${pkgs.python312.sitePackages}/nixl-1.5.2.dist-info/METADATA" \
+      substituteInPlace "$out/${pkgs.python314.sitePackages}/nixl-1.5.2.dist-info/METADATA" \
         --replace-fail $'Requires-Dist: nixl-cu12==1.5.2\n' "" \
         --replace-fail $'Requires-Dist: nixl-cu12==1.5.2; extra == "cu12"\n' "" \
         --replace-fail $'Provides-Extra: cu12\n' ""
@@ -371,12 +371,12 @@ rec {
       # Spawned Python processes must re-enter this wrapper to do the same.
       for executable in "$out"/bin/*; do
         wrapProgram "$executable" \
-          --suffix NIX_PYTHONPATH : "$out/${pkgs.python312.sitePackages}" \
+          --suffix NIX_PYTHONPATH : "$out/${pkgs.python314.sitePackages}" \
           --set PYTHONSAFEPATH 1 --set PYTHONNOUSERSITE 1 \
           --set NIX_PYTHONEXECUTABLE "$out/bin/python3"
       done
       makeWrapper ${runtimePython}/bin/python3 "$out/bin/python3" \
-        --suffix NIX_PYTHONPATH : "$out/${pkgs.python312.sitePackages}" \
+        --suffix NIX_PYTHONPATH : "$out/${pkgs.python314.sitePackages}" \
         --set PYTHONSAFEPATH 1 --set PYTHONNOUSERSITE 1 \
         --set NIX_PYTHONEXECUTABLE "$out/bin/python3"
       ln -s python3 "$out/bin/python"
@@ -395,11 +395,11 @@ rec {
   # FlashInfer's JIT includes cuBLAS/NVRTC headers via CUDA_HOME/include.
   # Reuse the serving wheels here, not the duplicate Torch build environment.
   runtimeToolkit = pkgs.symlinkJoin {
-    name = "vllm-cuda-runtime-toolkit-13.0.3";
+    name = "vllm-cuda-runtime-toolkit-13.2.2";
     nativeBuildInputs = [ pkgs.makeWrapper ];
     paths = [
       jitToolkit
-      "${runtimeEnvironment}/${pkgs.python312.sitePackages}/nvidia/cu13"
+      "${runtimeEnvironment}/${pkgs.python314.sitePackages}/nvidia/cu13"
     ];
     # Wheels ship versioned runtimes only. FlashInfer's MoE/GEMM JIT links
     # these libraries through CUDA_HOME/lib64 (a symlink to lib), requiring
@@ -446,14 +446,14 @@ rec {
         --python ${runtimePython}/bin/python3 --prefix "$out" wheels/*.whl
       # This image targets H100/B200/B300 only. The upstream shim also requires
       # providers for GPUs we do not ship; reflect our deliberate subset.
-      substituteInPlace "$out/${pkgs.python312.sitePackages}/flashinfer_jit_cache-0.7.3+cu130.dist-info/METADATA" \
-        --replace-fail $'Requires-Dist: flashinfer-jit-cache-sm80==0.7.3+cu130\n' "" \
-        --replace-fail $'Requires-Dist: flashinfer-jit-cache-sm89==0.7.3+cu130\n' "" \
-        --replace-fail $'Requires-Dist: flashinfer-jit-cache-sm120f==0.7.3+cu130\n' ""
+      substituteInPlace "$out/${pkgs.python314.sitePackages}/flashinfer_jit_cache-0.7.6.post1+cu130.dist-info/METADATA" \
+        --replace-fail $'Requires-Dist: flashinfer-jit-cache-sm80==0.7.6.post1+cu130\n' "" \
+        --replace-fail $'Requires-Dist: flashinfer-jit-cache-sm89==0.7.6.post1+cu130\n' "" \
+        --replace-fail $'Requires-Dist: flashinfer-jit-cache-sm120f==0.7.6.post1+cu130\n' ""
     '';
     preFixup = ''
-      addAutoPatchelfSearchPath ${runtimeEnvironment}/${pkgs.python312.sitePackages}/torch/lib
-      addAutoPatchelfSearchPath ${runtimeEnvironment}/${pkgs.python312.sitePackages}/nvidia/cu13/lib
+      addAutoPatchelfSearchPath ${runtimeEnvironment}/${pkgs.python314.sitePackages}/torch/lib
+      addAutoPatchelfSearchPath ${runtimeEnvironment}/${pkgs.python314.sitePackages}/nvidia/cu13/lib
     '';
   };
 
@@ -541,7 +541,7 @@ rec {
     maxLayers = (old.maxLayers or 100) + 2;
     config = old.config // {
       Env = old.config.Env ++ [
-        "NIX_PYTHONPATH=${flashinferJitCache}/${pkgs.python312.sitePackages}"
+        "NIX_PYTHONPATH=${flashinferJitCache}/${pkgs.python314.sitePackages}"
       ];
     };
   });

@@ -1,9 +1,5 @@
-# Copyright Edgeless Systems GmbH.
-# Copyright contributors to the vLLM project.
-#
-# Based on Apache-2.0 licensed code from vLLM.
-# Modifications by Edgeless Systems GmbH are proprietary.
-# See LICENSE and vllm/LICENSE.upstream
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 """Pull-specific scheduler-side logic for the NIXL connector."""
 
 import time
@@ -12,6 +8,9 @@ from typing import TYPE_CHECKING, Any
 from vllm.distributed.kv_transfer.kv_connector.utils import BlockIds
 from vllm.distributed.kv_transfer.kv_connector.v1.nixl.base_scheduler import (
     NixlBaseConnectorScheduler,
+)
+from vllm.distributed.kv_transfer.kv_connector.v1.nixl.utils import (
+    kv_lease_extension,
 )
 from vllm.logger import init_logger
 
@@ -62,8 +61,7 @@ class NixlPullConnectorScheduler(NixlBaseConnectorScheduler):
 
         if params is not None and params.get("do_remote_prefill"):
             # Remote prefill: get all prompt blocks from remote.
-            token_ids = request.prompt_token_ids or []
-            actual = self._get_remote_prefill_token_count(len(token_ids))
+            actual = self._get_remote_prefill_token_count(request)
             count = actual - num_computed_tokens
             if count > 0:
                 return count, True
@@ -268,11 +266,10 @@ class NixlPullConnectorScheduler(NixlBaseConnectorScheduler):
                 request.request_id,
                 request_kv_blocks_ttl,
             )
-            self._reqs_need_send[request.request_id] = (
-                time.perf_counter() + request_kv_blocks_ttl
-            )
-            # Un-extended lease expiry on this process's perf_counter clock.
-            blocks_expiry_time = self._reqs_need_send[request.request_id]
+            # Lets the consumer decline reads of recycled blocks. P blocks: the
+            # initial lease, extended by heartbeats; D blocks: the turn-2 TTL.
+            blocks_expiry_time = time.perf_counter() + request_kv_blocks_ttl
+            self._reqs_need_send[request.request_id] = blocks_expiry_time
             # NOTE HMA will "mark" empty/null blocks in groups with 0s (eg SWA ones),
             # trimming down after allocating for the whole sequence length. Empty
             # blocks are always at the start of the list.
@@ -294,6 +291,10 @@ class NixlPullConnectorScheduler(NixlBaseConnectorScheduler):
             pp_size=self.vllm_config.parallel_config.pipeline_parallel_size,
             remote_num_tokens=remote_num_tokens,
             remote_blocks_expiry_time=blocks_expiry_time,
+            # Heartbeat renewal amount; turn-2 D blocks have a fixed TTL.
+            remote_lease_extension=(
+                kv_lease_extension(self._kv_lease_duration) if is_p_node else None
+            ),
             remote_registration_generation=self._registration_generation,
             transfer_mode=self._TRANSFER_MODE,
         )

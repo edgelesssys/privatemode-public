@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 """XPU DeepSeek-V4 attention subclass.
 
-Subclasses the shared ``DeepseekV4Attention`` ABC and provides XPU-native
+Subclasses the shared `DeepseekV4Attention` ABC and provides XPU-native
 Triton kernels for decode (FP8 dequant + BF16 attention) and prefill
 (BF16 gathered KV + sparse attention).
 """
@@ -395,5 +395,6 @@ class DeepseekV4XPUAttention(DeepseekV4Attention):
                 sm_scale=self.scale,
                 d_v=q.shape[-1],
                 block_dpe=0,
+                attn_sink=self.attn_sink,
             )
             output[query_start:query_end] = out

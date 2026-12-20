@@ -1,4 +1,4 @@
-# Pins from v0.34.0's CMakeLists.txt and cmake/external_projects/*.cmake.
+# Pins from v0.35.0's CMakeLists.txt and cmake/external_projects/*.cmake.
 # Each kernel project depends on its own submodule APIs and CUTLASS revision.
 { pkgs }:
 {
@@ -11,30 +11,30 @@
   deepgemm = pkgs.fetchFromGitHub {
     owner = "vllm-project";
     repo = "DeepGEMM";
-    rev = "82ca617e5879d0efb0aba5b91b1c81852588af6f";
+    rev = "44cba7d28066182852005c59052f035ebc18e211";
     fetchSubmodules = true;
-    hash = "sha256-t7nv2O8f+1Ur+COG7yuimV0LG+9fMXkOy0Cj8CoL7Bs=";
+    hash = "sha256-vqxMwJbqNO8SZ3kKVziA/bWPZuAmAORrVY+Rgs5IF/4=";
   };
   flashmla = pkgs.fetchFromGitHub {
     owner = "vllm-project";
     repo = "FlashMLA";
-    rev = "847ef308bb7a6828c8117301f5a5a84a095a90e8";
+    rev = "b18ed7442d7da2fdc38eac11436e28acc04cb1e6";
     fetchSubmodules = true;
-    hash = "sha256-xiTGfz7YHFHso580SyItn93ovHA1zIPj/jWGsI6z3C4=";
+    hash = "sha256-vGzXpOLmI1bgqQ9XZVBy7yleV/Jik9UAgPVlBihytp0=";
   };
   flashAttention = pkgs.fetchFromGitHub {
     owner = "vllm-project";
     repo = "flash-attention";
-    rev = "d8dca8f06c7458a0c0e79dd9400c0446a4e77b9c";
+    rev = "1b32c5caf71f5183248bdeda0855d4669b1d8744";
     fetchSubmodules = true;
-    hash = "sha256-M0/N9sm9VF29/8eH2CE7AlLdNpisj8OULdBaHdBygB0=";
+    hash = "sha256-i0aRPYQcmDewdA3RMhI0nzqkQG3FfxwWNwu32fiR4Ks=";
   };
   fmhaSm100 = pkgs.fetchFromGitHub {
     owner = "vllm-project";
     repo = "MSA";
-    rev = "51f4f5ce2d42783450579ed389d48b6028039192";
+    rev = "14437868b453b3efc858878e24754cb5523e7d69";
     fetchSubmodules = true;
-    hash = "sha256-m0P0T+oLzWkt/XiW2vGH1JM9i+Eig9F+muf6BUcLR20=";
+    hash = "sha256-rXbj3qUktP2HJxxWJ7Ujw871cfMFwrgyPdEsXk3akwg=";
   };
   deepselect = pkgs.fetchFromGitHub {
     owner = "vllm-project";
@@ -46,16 +46,16 @@
   flashkda = pkgs.fetchFromGitHub {
     owner = "vllm-project";
     repo = "FlashKDA";
-    rev = "9d9e928edc42475a67a523dd37814540d105f51c";
+    rev = "a32181e2efebb75d500912a53a98b8b2a6866e03";
     fetchSubmodules = true;
-    hash = "sha256-B6YvcOxZYPudEK/WjC9/MelNUjI1bjPwNJmanvDB6d4=";
+    hash = "sha256-08PMdM2yWMrW77wnIlfM+prWI/U87S1dv/WtubR2RKc=";
   };
   tmlFa4 = pkgs.fetchFromGitHub {
     owner = "vllm-project";
     repo = "tml-fa4";
-    rev = "75765e76a9c2c012c1f6ecd64577eb646eb4d303";
+    rev = "2133206ae50288d266dd2b82edfc7cf0cca01006";
     fetchSubmodules = true;
-    hash = "sha256-zw19GAgsA0+5XzJNGLInIMN4GMRXqJsLkiVViRkv6fI=";
+    hash = "sha256-zoz+m9/UEh/38U5jfN5dqk+BiEQrRQy0XiNUdoQJxDc=";
   };
   # The CUDA branch uses v3.5.1; the other revision in upstream is ROCm-only.
   triton = pkgs.fetchFromGitHub {

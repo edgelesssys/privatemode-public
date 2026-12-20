@@ -1,9 +1,5 @@
-# Copyright Edgeless Systems GmbH.
-# Copyright contributors to the vLLM project.
-#
-# Based on Apache-2.0 licensed code from vLLM.
-# Modifications by Edgeless Systems GmbH are proprietary.
-# See LICENSE and vllm/LICENSE.upstream
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 
 import functools
 import importlib
@@ -20,6 +16,7 @@ logger = init_logger(__name__)
 NixlWrapper: Any
 nixl_agent_config: Any
 nixl_thread_sync_t: Any
+nixlRemoteDisconnectError: Any
 nixlXferTelemetry: Any
 
 
@@ -48,7 +45,7 @@ def _get_nixl_package_name() -> str:
 
 def _get_nixl_module_name(name: str) -> str:
     package_name = _get_nixl_package_name()
-    if name == "nixlXferTelemetry":
+    if name in ("nixlXferTelemetry", "nixlRemoteDisconnectError"):
         return f"{package_name}._bindings"
     return f"{package_name}._api"
 
@@ -58,6 +55,7 @@ def _load_nixl_attr(name: str) -> Any:
         "NixlWrapper": "nixl_agent",
         "nixl_agent_config": "nixl_agent_config",
         "nixl_thread_sync_t": "nixl_thread_sync_t",
+        "nixlRemoteDisconnectError": "nixlRemoteDisconnectError",
         "nixlXferTelemetry": "nixlXferTelemetry",
     }[name]
 
@@ -100,7 +98,7 @@ def is_nixl_available() -> bool:
 
 @functools.cache
 def check_nixl_version(min_version: str) -> None:
-    """Raise if the installed NIXL package is older than ``min_version``."""
+    """Raise if the installed NIXL package is older than `min_version`."""
     from importlib.metadata import packages_distributions, version
 
     from packaging.version import Version
@@ -117,7 +115,7 @@ def check_nixl_version(min_version: str) -> None:
 
 
 def alias_nixl_for_ray() -> None:
-    """Let Ray's ``nixl._api`` import resolve to the ROCm implementation."""
+    """Let Ray's `nixl._api` import resolve to the ROCm implementation."""
     if not current_platform.is_rocm() or "nixl._api" in sys.modules:
         return
 
@@ -136,6 +134,7 @@ __all__ = [
     "NixlWrapper",
     "nixl_agent_config",
     "nixl_thread_sync_t",
+    "nixlRemoteDisconnectError",
     "nixlXferTelemetry",
     "is_nixl_available",
     "check_nixl_version",

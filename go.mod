@@ -16,7 +16,7 @@ require (
 	github.com/beevik/etree v1.8.1
 	github.com/clerk/clerk-sdk-go/v2 v2.11.1
 	github.com/containerd/errdefs v1.0.0
-	github.com/edgelesssys/contrast/sdk v0.28.1
+	github.com/edgelesssys/contrast/sdk v0.28.2
 	github.com/go-git/go-git/v5 v5.19.4
 	github.com/go-jose/go-jose/v4 v4.1.9
 	github.com/go-playground/validator/v10 v10.30.6
@@ -55,6 +55,7 @@ require (
 	go.opentelemetry.io/otel/trace v1.48.0
 	golang.org/x/crypto v0.61.0
 	golang.org/x/mod v0.44.0
+	golang.org/x/net v0.65.0
 	golang.org/x/sync v0.25.0
 	golang.org/x/sys v0.51.0
 	golang.org/x/time v0.16.0
@@ -128,8 +129,8 @@ require (
 	github.com/docker/go-units v0.5.0 // indirect
 	github.com/dustin/go-humanize v1.0.1 // indirect
 	github.com/dylibso/observe-sdk/go v0.0.0-20240819160327-2d926c5d788a // indirect
-	github.com/edgelesssys/contrast v1.28.1 // indirect
-	github.com/edgelesssys/contrast/apitypes v0.28.1 // indirect
+	github.com/edgelesssys/contrast v1.28.2 // indirect
+	github.com/edgelesssys/contrast/apitypes v0.28.2 // indirect
 	github.com/edgelesssys/go-sev-guest v0.0.0-20261201142837-c6024eaba18e // indirect
 	github.com/edgelesssys/go-tdx-guest v0.0.0-20261027073737-15e4e62a1ff7 // indirect
 	github.com/emicklei/go-restful/v3 v3.13.0 // indirect
@@ -253,7 +254,6 @@ require (
 	go.yaml.in/yaml/v2 v2.4.5 // indirect
 	go.yaml.in/yaml/v3 v3.0.6 // indirect
 	golang.org/x/exp v0.0.0-20261113113407-e3970619a1a4 // indirect
-	golang.org/x/net v0.65.0 // indirect
 	golang.org/x/oauth2 v0.38.0 // indirect
 	golang.org/x/term v0.49.0 // indirect
 	golang.org/x/text v0.45.0 // indirect

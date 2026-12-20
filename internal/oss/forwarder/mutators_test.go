@@ -109,6 +109,49 @@ func TestWithFormRequestMutationParseErrorOmitsBody(t *testing.T) {
 	err = mutator(r)
 	require.Error(t, err)
 	assert.NotContains(t, err.Error(), "SECRET-MARKER")
+	assert.Equal(t, http.StatusBadRequest, StatusFromError(err))
+}
+
+func TestWithFormRequestMutationTooLarge(t *testing.T) {
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	for range 1001 { // ReadForm accepts at most 1000 parts by default.
+		require.NoError(t, writer.WriteField("field", "value"))
+	}
+	require.NoError(t, writer.Close())
+	r, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "/", &body)
+	require.NoError(t, err)
+	r.Header.Set("Content-Type", writer.FormDataContentType())
+
+	mutator := WithFormRequestMutation(func(*multipart.Form, *multipart.Writer) (bool, error) {
+		t.Error("mutate must not be called for a form that is too large")
+		return false, nil
+	}, slog.New(slog.DiscardHandler))
+
+	err = mutator(r)
+	require.ErrorIs(t, err, multipart.ErrMessageTooLarge)
+	assert.Equal(t, http.StatusRequestEntityTooLarge, StatusFromError(err))
+}
+
+func TestParseFormDataBoundary(t *testing.T) {
+	testCases := map[string]struct {
+		contentType  string
+		wantBoundary string
+		wantErr      error
+	}{
+		"form-data":        {contentType: "multipart/form-data; boundary=b", wantBoundary: "b"},
+		"mixed":            {contentType: "multipart/mixed; boundary=b", wantErr: http.ErrNotMultipart},
+		"not multipart":    {contentType: "application/json", wantErr: http.ErrNotMultipart},
+		"missing boundary": {contentType: "multipart/form-data", wantErr: http.ErrMissingBoundary},
+	}
+
+	for name, tc := range testCases {
+		t.Run(name, func(t *testing.T) {
+			boundary, err := ParseFormDataBoundary(tc.contentType)
+			require.ErrorIs(t, err, tc.wantErr)
+			assert.Equal(t, tc.wantBoundary, boundary)
+		})
+	}
 }
 
 func TestRequestMutatorChainError(t *testing.T) {

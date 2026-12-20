@@ -1,9 +1,5 @@
-# Copyright Edgeless Systems GmbH.
-# Copyright contributors to the vLLM project.
-#
-# Based on Apache-2.0 licensed code from vLLM.
-# Modifications by Edgeless Systems GmbH are proprietary.
-# See LICENSE and vllm/LICENSE.upstream
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 """Metadata dataclasses and helpers for the NIXL connector."""
 
 from dataclasses import dataclass, field
@@ -28,6 +24,9 @@ GET_META_MSG = b"get_meta_msg"
 # Sent worker-to-worker over NIXL: D worker -> P worker, encoded as
 # PUSH_REG_NOTIF_PREFIX + msgpack(registration_data).
 PUSH_REG_NOTIF_PREFIX = b"PUSH_REG:"
+
+# Lease renewal notification, D worker -> P worker: HB_NOTIF_PREFIX + "req1,req2".
+HB_NOTIF_PREFIX = "HB:"
 #
 # NIXL Connector Version
 #
@@ -57,11 +56,13 @@ PUSH_REG_NOTIF_PREFIX = b"PUSH_REG:"
 #  15: Add remote_registration_generation to kv_transfer_params
 #  16: Pair regions by the layers both sides hold: every peer advertises
 #      region_members and the cache group of each layer
+#  17: Export remote_blocks_expiry_time for P blocks too, plus
+#      remote_lease_extension; the consumer gates every remote read on it
 #
-NIXL_CONNECTOR_VERSION: int = 16
+NIXL_CONNECTOR_VERSION: int = 17
 
 
-@dataclass
+@dataclass(slots=True)
 class NixlAgentMetadata:
     engine_id: str
     agent_metadata: bytes
@@ -89,9 +90,6 @@ class NixlAgentMetadata:
     layer_group_ids: dict[str, int] = field(default_factory=dict)
     # Packed member -> (byte offset in its region's block, bytes per page).
     packed_member_layouts: dict[str, tuple[int, int]] = field(default_factory=dict)
-    # Lease (seconds) behind the remote_blocks_expiry_time exported for every
-    # pull; None if none is exported. D fences its reads against it.
-    kv_lease_duration: int | None = None
 
 
 @dataclass
@@ -170,6 +168,7 @@ def compute_nixl_compatibility_hash(
     - Attention backend
     - EAGLE/MTP configuration that affects transferred state
     - Transfer mode (push vs pull)
+    - Push mode: the Mamba checkpoint backoff, when enabled
 
     The transfer mode is included because the push (WRITE) and pull (READ)
     connectors use incompatible transfer protocols; a push connector and a
@@ -211,6 +210,16 @@ def compute_nixl_compatibility_hash(
         # push (WRITE) and pull (READ) connectors are protocol-incompatible
         "transfer_mode": transfer_mode,
     }
+    # Push mode registers the decoder's blocks at the cut it mirrors before the
+    # prefiller computes, so both must agree on the Mamba checkpoint backoff
+    # (pull mode follows the prefiller's count). Off, the hash is unchanged.
+    kv_transfer_config = vllm_config.kv_transfer_config
+    if (
+        transfer_mode == "push"
+        and kv_transfer_config is not None
+        and kv_transfer_config.get_from_extra_config("mamba_checkpoint_backoff", False)
+    ):
+        factors["mamba_checkpoint_backoff"] = True
 
     compat_hash = hash_factors(factors)
     logger.debug(
@@ -226,7 +235,7 @@ def compute_nixl_compatibility_hash(
     return compat_hash
 
 
-@dataclass
+@dataclass(slots=True)
 class HeartbeatInfo:
     """Heartbeat data for a single remote engine, sent from D worker to P."""
 
@@ -236,9 +245,12 @@ class HeartbeatInfo:
     tp_size: int
     dcp_size: int = 1
     pp_size: int = 1
+    # remote req id -> (exported lease deadline, seconds per renewal), when the
+    # remote exports both; used to model the lease (`_record_heartbeat_sent`).
+    leases: dict[ReqId, tuple[float, int]] = field(default_factory=dict)
 
 
-@dataclass
+@dataclass(slots=True)
 class RemoteMeta:
     block_ids: BlockIds
     host: str
@@ -251,7 +263,7 @@ class RemoteMeta:
     registration_generation: int = 0
 
 
-@dataclass
+@dataclass(slots=True)
 class ReqMeta:
     local_block_ids: BlockIds
     # To be used when logical block size does not match the kernel block size
@@ -271,9 +283,6 @@ class ReqMeta:
     # True only when the scheduler parked the request in WAITING_FOR_REMOTE_KVS
     # and expects it in finished_recving; notify-only recvs must not be reported.
     awaiting_kvs: bool = False
-    # Worker-only, pull: local perf_counter time by which every READ must
-    # complete for the KV to be used.
-    lease_fence: float | None = None
     # Worker-only, per-region physical pages to zero after a successful pull.
     # None selects group-based completion; empty lists mean no zeroing.
     region_blocks_to_zero: BlockIds | None = None

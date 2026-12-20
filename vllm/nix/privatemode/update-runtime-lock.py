@@ -99,7 +99,7 @@ with tempfile.TemporaryDirectory() as directory:
             "--override",
             str(overrides),
             "--python-version",
-            "3.12",
+            "3.14",
             "--python-platform",
             "x86_64-manylinux_2_39",
             "--only-binary",
