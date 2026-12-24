@@ -34,8 +34,8 @@ func TestWebSearchDisabledByDefault(t *testing.T) {
 
 func TestWebSearch(t *testing.T) {
 	const (
-		request = `{"model":"m","messages":[{"role":"user","content":"private"}],"web_search_options":{}`
-		call    = `{"role":"assistant","tool_calls":[{"index":0,"id":"id1","type":"function","function":{"name":"web_search","arguments":"{\"query\":\"terms\",\"ignored\":42}"}}]}`
+		request = `{"model":"m","messages":[{"role":"user","content":"private"}],"web_search_options":{"mode":"auto","max_results":8}`
+		call    = `{"role":"assistant","tool_calls":[{"index":0,"id":"id1","type":"function","function":{"name":"web_search","arguments":"{\"query\":\"terms\",\"mode\":\"deep\",\"max_results\":50}"}}]}`
 		results = `{"results":[{"text":"a result"}]}`
 		answer  = `{"role":"assistant","content":"answer"}`
 	)
@@ -55,7 +55,7 @@ func TestWebSearch(t *testing.T) {
 					}
 					body, err := io.ReadAll(r.Body)
 					assert.NoError(t, err)
-					assert.JSONEq(t, `{"query":"terms"}`, string(body))
+					assert.JSONEq(t, `{"query":"terms","max_results":8}`, string(body))
 					switch name {
 					case "rate limited":
 						w.Header().Set("Retry-After", "10")

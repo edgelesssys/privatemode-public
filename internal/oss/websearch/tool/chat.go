@@ -49,19 +49,20 @@ type Forward func(w http.ResponseWriter, r *http.Request) error
 
 // Run handles a request with web_search_options. Only the client configuration
 // can enable search. The complete callback sends each chat through the encrypted
-// transport. The search callback receives only the query and Bearer authentication.
+// transport. The search callback receives the query, result limit and Bearer authentication.
 func Run(w http.ResponseWriter, r *http.Request, body []byte, enabled bool, complete, search Forward) error {
-	chat, remaining := prepareChat(w, r, body, enabled)
+	chat, maxResults := prepareChat(w, r, body, enabled)
 	if chat == nil {
 		return nil
 	}
+	remaining := maxSearches
 	for {
 		body, err := json.Marshal(chat)
 		if err != nil {
 			return err
 		}
 		persist.SetBody(r, body)
-		if remaining == 0 {
+		if maxResults == 0 || remaining == 0 {
 			return complete(w, r)
 		}
 		turn := searchTurn{
@@ -85,7 +86,7 @@ func Run(w http.ResponseWriter, r *http.Request, body []byte, enabled bool, comp
 		}
 		messages := []any{message}
 		for i, query := range queries {
-			results, err := runSearch(r, query, search)
+			results, err := runSearch(r, websearch.SearchRequest{Query: query, MaxResults: maxResults}, search)
 			if err != nil {
 				return err
 			}
@@ -131,6 +132,11 @@ func prepareChat(w http.ResponseWriter, r *http.Request, body []byte, enabled bo
 		forwarder.HTTPError(w, r, http.StatusBadRequest, "web_search_options must be an object on a chat completions request")
 		return nil, 0
 	}
+	maxResults, err := websearch.ParseOptions(options)
+	if err != nil {
+		forwarder.HTTPError(w, r, http.StatusBadRequest, "web_search_options.%v", err)
+		return nil, 0
+	}
 	if len(gjson.ParseBytes(chat["tools"]).Array()) != 0 {
 		forwarder.HTTPError(w, r, http.StatusBadRequest, "web_search_options cannot be combined with tools")
 		return nil, 0
@@ -141,27 +147,32 @@ func prepareChat(w http.ResponseWriter, r *http.Request, body []byte, enabled bo
 	}
 	chat["tools"] = json.RawMessage(searchTool)
 	chat["tool_choice"] = json.RawMessage(`"auto"`)
-	return chat, maxSearches
+	return chat, maxResults
 }
 
 // Validate the whole batch before sending any query outside the encrypted chat.
-func searchQueries(calls []searchCall) ([]websearch.SearchRequest, bool) {
-	queries := make([]websearch.SearchRequest, len(calls))
+// Tool arguments cannot override the caller's search options.
+func searchQueries(calls []searchCall) ([]string, bool) {
+	queries := make([]string, len(calls))
 	seen := make(map[string]bool)
 	for i, call := range calls {
 		if call.ID == "" || seen[call.ID] || call.Type != "function" || call.Function.Name != "web_search" {
 			return nil, false
 		}
 		seen[call.ID] = true
-		if err := json.Unmarshal([]byte(call.Function.Arguments), &queries[i]); err != nil || strings.TrimSpace(queries[i].Query) == "" {
+		var args struct {
+			Query string `json:"query"`
+		}
+		if err := json.Unmarshal([]byte(call.Function.Arguments), &args); err != nil || strings.TrimSpace(args.Query) == "" {
 			return nil, false
 		}
+		queries[i] = args.Query
 	}
 	return queries, true
 }
 
-// Search uses transport TLS only. Build a fresh request so only the query and
-// authentication go to the gateway, never the chat or arbitrary tool arguments.
+// Search uses transport TLS only. Build a fresh request so the chat and
+// arbitrary tool arguments never go to the gateway.
 func runSearch(r *http.Request, query websearch.SearchRequest, send Forward) (*toolResponse, error) {
 	data, err := json.Marshal(query)
 	if err != nil {

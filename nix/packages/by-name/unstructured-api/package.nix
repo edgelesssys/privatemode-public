@@ -151,6 +151,9 @@ let
           ];
         };
 
+        # The nixpkgs tests are for a newer version and need optional-dependencies missing here.
+        doCheck = false;
+
         pythonImportsCheck = [ "unstructured" ];
       });
     };

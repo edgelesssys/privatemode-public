@@ -132,6 +132,18 @@ describe('PrivatemodeCore', () => {
         await expect(
           experimental.chatCompletions({ ...request, n: 2 }),
         ).rejects.toThrow(/web search requires a single completion/);
+        await expect(
+          experimental.chatCompletions({
+            ...request,
+            web_search_options: { mode: 'auto', max_results: 11 },
+          }),
+        ).rejects.toThrow(/web_search_options\.max_results/);
+        await expect(
+          experimental.chatCompletions({
+            ...request,
+            web_search_options: { mode: 'deep' },
+          }),
+        ).rejects.toThrow(/web_search_options\.mode/);
       } finally {
         ordinary.close();
         experimental.close();

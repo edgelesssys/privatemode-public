@@ -141,3 +141,14 @@ data:
       "veritysetup_version": "2.8.8",
       "file_size_bytes": 432387346432
     }
+  radixark-glm-5-4-nvfp4: |-
+    {
+      "model_source": "https://huggingface.co/RadixArk/GLM-5.4-NVFP4",
+      "commit_hash": "846b0582a7c70ddbfc435c6f4a974833139c2c97",
+      "excluded_files": "",
+      "root_hash": "5f0332d48bdf2eac445229ca570cd1a4de7f907af6d9331874d7ea9540711377",
+      "hash_offset": "466199244800",
+      "erofs_version": "1.9.4",
+      "veritysetup_version": "2.8.8",
+      "file_size_bytes": 469870116864
+    }

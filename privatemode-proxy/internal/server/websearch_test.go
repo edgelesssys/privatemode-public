@@ -50,6 +50,7 @@ data: [DONE]
 	for name, tc := range map[string]struct {
 		// Each entry is either a model response or the query expected at the search endpoint.
 		steps       []string
+		maxResults  int
 		stream      bool
 		searchError int
 		wantStatus  int
@@ -57,9 +58,9 @@ data: [DONE]
 		"direct":                 {steps: []string{answer}, wantStatus: 200},
 		"direct stream":          {steps: []string{stream}, stream: true, wantStatus: 200},
 		"single":                 {steps: []string{calls(first), "terms", answer}, wantStatus: 200},
-		"batch and follow-up":    {steps: []string{calls(first, second), "terms", "other", calls(third), "follow-up", answer}, wantStatus: 200},
+		"batch and follow-up":    {steps: []string{calls(first, second), "terms", "other", calls(third), "follow-up", answer}, maxResults: 1, wantStatus: 200},
 		"streamed batch":         {steps: []string{streamCalls, "terms", "other", stream}, stream: true, wantStatus: 200},
-		"streamed follow-up":     {steps: []string{streamCalls, "terms", "other", streamCalls, "terms", "other", stream}, stream: true, wantStatus: 200},
+		"streamed follow-up":     {steps: []string{streamCalls, "terms", "other", streamCalls, "terms", "other", stream}, maxResults: 10, stream: true, wantStatus: 200},
 		"limit across batches":   {steps: []string{calls(first, second), "terms", "other", calls(third, fourth, first), "follow-up", "last", answer}, wantStatus: 200},
 		"limit across turns":     {steps: []string{calls(first), "terms", calls(second), "other", calls(third), "follow-up", calls(fourth), "last", answer}, wantStatus: 200},
 		"access denied":          {steps: []string{calls(first), "terms"}, searchError: 403, wantStatus: 403},
@@ -70,6 +71,11 @@ data: [DONE]
 		"incomplete stream":      {steps: []string{strings.TrimSuffix(streamCalls, "data: [DONE]\n\n")}, stream: true, wantStatus: 502},
 	} {
 		t.Run(name, func(t *testing.T) {
+			options, wantLimit := `{}`, "5"
+			if tc.maxResults != 0 {
+				wantLimit = strconv.Itoa(tc.maxResults)
+				options = `{"max_results":` + wantLimit + `}`
+			}
 			secret := secretmanager.Secret{ID: "123", Data: bytes.Repeat([]byte{0x42}, 32)}
 			var requests atomic.Int32
 			gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -87,7 +93,7 @@ data: [DONE]
 					assert.Empty(t, r.Header.Get(constants.PrivatemodeContentLengthTokensHeader))
 					body, err := io.ReadAll(r.Body)
 					assert.NoError(t, err)
-					assert.JSONEq(t, `{"query":"`+response+`"}`, string(body))
+					assert.JSONEq(t, `{"query":"`+response+`","max_results":`+wantLimit+`}`, string(body))
 					if tc.searchError != 0 && step == len(tc.steps)-1 {
 						w.Header().Set("Retry-After", "42")
 						http.Error(w, "search rejected", tc.searchError)
@@ -168,7 +174,7 @@ data: [DONE]
 			s.clientID = constants.PrivatemodeClientProxy
 			s.apiKeyFallback = APIKeyFallbackIfPlaceholder
 			s.experimentalWebSearch = true
-			body := `{"model":"m","messages":[{"role":"user","content":"private conversation"}],"response_format":{"type":"text"},"web_search_options":{}`
+			body := `{"model":"m","messages":[{"role":"user","content":"private conversation"}],"response_format":{"type":"text"},"web_search_options":` + options
 			if tc.stream {
 				body += `,"stream":true,"stream_options":{"include_usage":true}`
 			}
@@ -234,6 +240,13 @@ func TestWebSearchIsProxyInternal(t *testing.T) {
 	}{
 		{websearch.Endpoint, `{"query":"terms"}`, http.StatusNotFound},
 		{constants.OpenAIChatCompletionsEndpoint, `{"web_search_options":false}`, http.StatusBadRequest},
+		{constants.OpenAIChatCompletionsEndpoint, `{"web_search_options":{"mode":"deep"}}`, http.StatusBadRequest},
+		{constants.OpenAIChatCompletionsEndpoint, `{"web_search_options":{"mode":null}}`, http.StatusBadRequest},
+		{constants.OpenAIChatCompletionsEndpoint, `{"web_search_options":{"max_results":0}}`, http.StatusBadRequest},
+		{constants.OpenAIChatCompletionsEndpoint, `{"web_search_options":{"max_results":11}}`, http.StatusBadRequest},
+		{constants.OpenAIChatCompletionsEndpoint, `{"web_search_options":{"max_results":2.5}}`, http.StatusBadRequest},
+		{constants.OpenAIChatCompletionsEndpoint, `{"web_search_options":{"max_results":"3"}}`, http.StatusBadRequest},
+		{constants.OpenAIChatCompletionsEndpoint, `{"web_search_options":{"max_results":null}}`, http.StatusBadRequest},
 		{constants.OpenAIChatCompletionsEndpoint, `{"web_search_options":{},"tools":[{}]}`, http.StatusBadRequest},
 		{constants.OpenAIChatCompletionsEndpoint, `{"web_search_options":{},"n":2}`, http.StatusBadRequest},
 		{constants.OpenAILegacyCompletionsEndpoint, `{"web_search_options":{}}`, http.StatusBadRequest},

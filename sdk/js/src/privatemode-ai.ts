@@ -66,6 +66,8 @@ export interface PrivatemodeCoreOptions {
   /**
    * Allow chat requests to send model-generated queries to Exa outside the
    * encrypted conversation. Each request must also set `web_search_options`.
+   * Use `{}` for the defaults or specify `mode` (only `auto`) and `max_results`
+   * (1 to 10, default 5) for each search in the request.
    * @default false
    * @internal
    */

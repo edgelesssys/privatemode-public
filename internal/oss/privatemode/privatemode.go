@@ -235,6 +235,8 @@ func (c *Client) WithNvidiaOCSPPolicy(policy NvidiaOCSPPolicy) *Client {
 
 // WithExperimentalWebSearch allows chat requests to opt into sending
 // model-generated search queries to Exa outside the encrypted conversation.
+// Set web_search_options to {} for the defaults or specify mode (only "auto")
+// and max_results (1 to 10, default 5) for each search in the request.
 func (c *Client) WithExperimentalWebSearch(enabled bool) *Client {
 	c.experimentalWebSearch = enabled
 	return c

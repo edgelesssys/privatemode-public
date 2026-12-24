@@ -16,7 +16,7 @@ require (
 	github.com/beevik/etree v1.8.1
 	github.com/clerk/clerk-sdk-go/v2 v2.11.1
 	github.com/containerd/errdefs v1.0.0
-	github.com/edgelesssys/contrast/sdk v0.28.2
+	github.com/edgelesssys/contrast/sdk v0.28.3
 	github.com/go-git/go-git/v5 v5.19.4
 	github.com/go-jose/go-jose/v4 v4.1.9
 	github.com/go-playground/validator/v10 v10.30.6
@@ -129,10 +129,10 @@ require (
 	github.com/docker/go-units v0.5.0 // indirect
 	github.com/dustin/go-humanize v1.0.1 // indirect
 	github.com/dylibso/observe-sdk/go v0.0.0-20240819160327-2d926c5d788a // indirect
-	github.com/edgelesssys/contrast v1.28.2 // indirect
-	github.com/edgelesssys/contrast/apitypes v0.28.2 // indirect
+	github.com/edgelesssys/contrast v1.28.3 // indirect
+	github.com/edgelesssys/contrast/apitypes v0.28.3 // indirect
 	github.com/edgelesssys/go-sev-guest v0.0.0-20261201142837-c6024eaba18e // indirect
-	github.com/edgelesssys/go-tdx-guest v0.0.0-20261027073737-15e4e62a1ff7 // indirect
+	github.com/edgelesssys/go-tdx-guest v0.0.0-20261221115727-d30a588a5657 // indirect
 	github.com/emicklei/go-restful/v3 v3.13.0 // indirect
 	github.com/emirpasic/gods v1.18.1 // indirect
 	github.com/evanphx/json-patch/v5 v5.9.11 // indirect

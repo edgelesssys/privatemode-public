@@ -3,22 +3,22 @@ kind: Deployment
 metadata:
   name: privatemode-proxy
   labels:
-    helm.sh/chart: privatemode-proxy-1.69.0
+    helm.sh/chart: privatemode-proxy-1.70.0
     app.kubernetes.io/name: privatemode-proxy
-    app.kubernetes.io/instance: continuum-application-continuum-689d49
+    app.kubernetes.io/instance: continuum-application-continuum-8bdb2a
     app.kubernetes.io/managed-by: Helm
-  namespace: continuum-689d49
+  namespace: continuum-8bdb2a
 spec:
   replicas: 3
   selector:
     matchLabels:
       app.kubernetes.io/name: privatemode-proxy
-      app.kubernetes.io/instance: continuum-application-continuum-689d49
+      app.kubernetes.io/instance: continuum-application-continuum-8bdb2a
   template:
     metadata:
       labels:
         app.kubernetes.io/name: privatemode-proxy
-        app.kubernetes.io/instance: continuum-application-continuum-689d49
+        app.kubernetes.io/instance: continuum-application-continuum-8bdb2a
         privatemode.edgeless.systems/environment: production
       annotations:
         contrast.edgeless.systems/skip-initializer: "true"
@@ -34,7 +34,7 @@ spec:
           command:
             - /bin/sh
             - -ec
-          image: debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+          image: debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
           name: allow-ingress
           securityContext:
             capabilities:
@@ -42,7 +42,7 @@ spec:
                 - NET_ADMIN
       containers:
         - name: privatemode-proxy
-          image: "ghcr.io/edgelesssys/privatemode/privatemode-proxy:v1.69.0@sha256:e4b7106d687e3617b0329c17c5b7c493e1a6623fd33fabc6c14a5882f43c0ff6"
+          image: "ghcr.io/edgelesssys/privatemode/privatemode-proxy:v1.70.0@sha256:ba4e92b93b1498d3fbd02adb5fc13e0190620411ddb937cd615dbd65816b69e3"
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
